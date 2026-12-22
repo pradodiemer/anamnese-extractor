@@ -1,0 +1,27 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test
+        run: dotnet test --configuration Debug
+
+      - name: Publish single .exe
+        run: dotnet publish src/AnamneseExtractor -c Release -o publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anamnese-Auswertung
+          path: publish/Anamnese-Auswertung.exe

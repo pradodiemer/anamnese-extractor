@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AnamneseExtractor.Core/AnamneseExtractor.Core.csproj" />
+    <Project Path="src/AnamneseExtractor/AnamneseExtractor.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AnamneseExtractor.Tests/AnamneseExtractor.Tests.csproj" />
+  </Folder>
+</Solution>
