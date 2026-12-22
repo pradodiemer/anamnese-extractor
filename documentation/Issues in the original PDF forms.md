@@ -17,7 +17,7 @@ The findings come from reading every form field with the extraction tool: names,
 
 ---
 
-## A. Issues in all forms
+## Issues in all forms
 
 | # | Prio | Issue | Fix |
 |---|---|---|---|
@@ -35,7 +35,7 @@ The findings come from reading every form field with the extraction tool: names,
 
 ---
 
-## B. G 20 Lärm
+## G 20 Lärm
 
 | # | Prio | Field / area | Issue | Fix |
 |---|---|---|---|---|
@@ -53,7 +53,7 @@ The findings come from reading every form field with the extraction tool: names,
 | B12 | ⚪ | Printed text | "**Menier**verdacht" | "Verdacht auf Morbus **Menière**" |
 | B13 | ⚪ | Printed text | "Tageslärm**expositions-pegel**" (stray hyphen) | "Tageslärmexpositionspegel" |
 
-## C. G 24 Hauterkrankungen
+## G 24 Hauterkrankungen
 
 | # | Prio | Field / area | Issue | Fix |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ The findings come from reading every form field with the extraction tool: names,
 | C10 | ⚪ | Printed text | "Subtoxisch-**kummulat.**" | "Subtoxisch-**kumulatives**" |
 | C11 | ⚪ | Printed text, page 2 | "**venrtikulär**", "resp.**Arrythmie**", "abs.**Arrythmie**" | "**ventrikulär**", "resp. **Arrhythmie**", "abs. **Arrhythmie**" |
 
-## D. G 25 Fahr-, Steuer-, Überwachungstätigkeit
+## G 25 Fahr-, Steuer-, Überwachungstätigkeit
 
 The nine Ja/Nein questions are wired as follows (row = position on the page, top to bottom):
 
@@ -89,7 +89,7 @@ The nine Ja/Nein questions are wired as follows (row = position on the page, top
 | D5 | 🟠 | Alkohol regelmäßig / selten / nie | Three checkboxes, but the answers exclude each other. | One radio group `Alkohol`. Bier/Wein/Hochprozentig can stay checkboxes. |
 | D6 | 🟡 | `Perimetrie ` | Trailing space. | `Perimetrie` |
 
-## E. G 35 Arbeitsaufenthalt im Ausland
+## G 35 Arbeitsaufenthalt im Ausland
 
 | # | Prio | Field / area | Issue | Fix |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ The nine Ja/Nein questions are wired as follows (row = position on the page, top
 | E9 | 🟠 | Page bottom | **No "Nächste Untersuchung", no RR/Puls/SPO2, no "Bemerkungen"**, unlike the other forms. | Add them if they are needed. |
 | E10 | ⚪ | Printed text "Bel EKG" | Abbreviation. | "Belastungs-EKG" |
 
-## F. G 37 Bildschirmarbeitsplatz
+## G 37 Bildschirmarbeitsplatz
 
 | # | Prio | Field / area | Issue | Fix |
 |---|---|---|---|---|
@@ -120,7 +120,7 @@ The nine Ja/Nein questions are wired as follows (row = position on the page, top
 | F10 | 🟡 | `Sehtest ( Nr 1 )` … `Fusion ( Nr 5 )` | Printed "Nr.1" with a dot. Fine as is; just don't add dots when renaming (A4). | – |
 | F11 | ⚪ | Printed text "Irridationstest" | Probably "**Irradiation**stest". | Check with the occupational physician. |
 
-## G. Arbeiten im Freien
+## Arbeiten im Freien
 
 | # | Prio | Field / area | Issue | Fix |
 |---|---|---|---|---|

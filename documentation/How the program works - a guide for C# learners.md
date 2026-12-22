@@ -27,7 +27,7 @@ Each chapter explains the program, and the C# features are explained where the p
 
 ---
 
-## 1. What the program does
+## What the program does
 
 Doctors, staff or patients fill in occupational-medicine forms (G 20, G 24, …) as **fillable PDFs**. A colleague drops these PDFs onto the program's window. The program:
 
@@ -57,7 +57,7 @@ Everything except the window lives in a separate library, `AnamneseExtractor.Cor
 
 ---
 
-## 2. Tools and first steps
+## Tools and first steps
 
 You need:
 
@@ -77,7 +77,7 @@ dotnet run --project src/AnamneseExtractor    # start the app
 
 ---
 
-## 3. How the solution is organised
+## How the solution is organised
 
 ```
 anamnese-extractor/
@@ -136,7 +136,7 @@ The app's `.csproj` has `<OutputType>WinExe</OutputType>` (a Windows program wit
 
 ---
 
-## 4. PDF forms in ten minutes
+## PDF forms in ten minutes
 
 You can't follow `FieldExtractor` without knowing a little about how fillable PDFs work.
 
@@ -178,7 +178,7 @@ PDF positions are in **points** (1 pt = 1/72 inch), with the **origin at the bot
 
 ---
 
-## 5. The data model: `Models.cs`
+## The data model: `Models.cs`
 
 `src/AnamneseExtractor.Core/Models.cs` defines the shapes of data that everything else passes around.
 
@@ -253,7 +253,7 @@ public sealed class ExtractedForm
 
 ---
 
-## 6. Small helpers: `PdfNameDecoder`, `ErrorMessages`
+## Small helpers: `PdfNameDecoder`, `ErrorMessages`
 
 ### `PdfNameDecoder.Decode`
 
@@ -307,7 +307,7 @@ public static string For(ExtractionErrorKind kind) => kind switch
 
 ---
 
-## 7. Which form is it? `FormRegistry`, `forms.json`, `FormIdentifier`
+## Which form is it? `FormRegistry`, `forms.json`, `FormIdentifier`
 
 ### `forms.json`
 
@@ -419,11 +419,11 @@ public sealed record FormIdentification(string? FormId, IdentificationMethod Met
 
 ---
 
-## 8. Reading the fields: `FieldExtractor`
+## Reading the fields: `FieldExtractor`
 
 This is the heart of the program: `src/AnamneseExtractor.Core/FieldExtractor.cs`.
 
-### 8.1 `Extract(filePath)`: opening the file safely
+###  `Extract(filePath)`: opening the file safely
 
 ```csharp
 public static ExtractedForm Extract(string filePath)
@@ -457,7 +457,7 @@ public static ExtractedForm Extract(string filePath)
 
 **Overloads:** there are two methods called `Extract`, one taking `(string)` and a private one taking `(string, PdfDocument)`. C# picks the right one by the arguments.
 
-### 8.2 `Walk`: visiting every field
+###  `Walk`: visiting every field
 
 Fields form a tree (chapter 4), so `Walk` is **recursive**: it calls itself for children.
 
@@ -497,7 +497,7 @@ private static void Walk(AcroFieldBase field, string? parentName, Context ctx, L
 >
 > **String interpolation.** `$"{parentName}.{part}"` inserts values into a string.
 
-### 8.3 Checkboxes: on or off?
+###  Checkboxes: on or off?
 
 ```csharp
 private static bool IsOn(DictionaryToken dict, Context ctx, bool valueOnly = false)
@@ -515,7 +515,7 @@ private static bool IsOn(DictionaryToken dict, Context ctx, bool valueOnly = fal
 
 **Why not use PdfPig's own `IsChecked` / `IsSelected`?** While building the program we found that PdfPig reported *every* radio button as selected in these forms. So the program reads the raw `/AS` and `/V` entries itself. Lesson: **verify library output against reality**. We dumped all fields of the blank forms first, which is why this was caught early.
 
-### 8.4 Radio buttons: turning "2" into "Nein"
+###  Radio buttons: turning "2" into "Nein"
 
 `RadioValue` finds the selected widget(s). `OptionLabels` then decides what to call each option:
 
@@ -543,7 +543,7 @@ The words come from PdfPig's `page.GetWords()`. Each word has a `BoundingBox`. T
 >
 > **Nullable value tuples.** `(string Text, double Gap)?[]` is an array of "maybe a (text, gap) pair". `x!.Value.Gap` unwraps one.
 
-### 8.5 Reading order
+###  Reading order
 
 The PDF stores fields in creation order, which is random from the user's point of view. `SortReadingOrder` sorts them the way a person reads:
 
@@ -561,7 +561,7 @@ result.AddRange(line.OrderBy(f => f.Left));
 
 A consequence you'll notice in Excel: forms with two columns (e.g. Name | Erlernter Beruf) give alternating rows, because that's left-to-right reading order.
 
-### 8.6 Images and markings
+###  Images and markings
 
 `FindImageRegions` works page by page:
 
@@ -574,7 +574,7 @@ A consequence you'll notice in Excel: forms with two columns (e.g. Name | Erlern
 
 ---
 
-## 9. File names and dates: `FileNaming`
+## File names and dates: `FileNaming`
 
 Rules:
 
@@ -622,7 +622,7 @@ private static readonly Regex DatePattern = new(
 
 ---
 
-## 10. Writing Excel: `ExcelWriter`
+## Writing Excel: `ExcelWriter`
 
 ClosedXML makes Excel feel like objects:
 
@@ -647,7 +647,7 @@ Points worth noting:
 
 ---
 
-## 11. The picture of the drawings: `ImageSnapshot`
+## The picture of the drawings: `ImageSnapshot`
 
 ```csharp
 var options = new RenderOptions(Dpi: 200, WithAnnotations: true, WithFormFill: true, BackgroundColor: SKColors.White);
@@ -677,7 +677,7 @@ If the images are on several pages, `Stack` draws the crops below each other int
 
 ---
 
-## 12. Putting it together: `BatchProcessor`
+## Putting it together: `BatchProcessor`
 
 `BatchProcessor` is the only class the window talks to. It has three steps:
 
@@ -720,11 +720,11 @@ The core doesn't know about progress bars; it just reports numbers. The window d
 
 ---
 
-## 13. The window: WinForms
+## The window: WinForms
 
 **WinForms** is .NET's classic Windows UI library. You create controls (`Button`, `TextBox`, `ListView` …), set their properties, add them to containers, and react to **events**.
 
-### 13.1 Start-up: `Program.cs`
+###  Start-up: `Program.cs`
 
 ```csharp
 [STAThread]
@@ -743,7 +743,7 @@ private static void Main()
 
 `ShowCrash` shows a friendly message with only the exception *type*, never its message, because a message could contain patient data.
 
-### 13.2 Layout without a designer: `MainForm`
+###  Layout without a designer: `MainForm`
 
 Visual Studio has a drag-and-drop designer, but this window is built in code, which is easier to review in Git. The main tool is `TableLayoutPanel`, a grid whose rows can be `AutoSize` (as tall as the content) or `Percent` (share the rest):
 
@@ -762,7 +762,7 @@ root.Controls.Add(folderRow, 0, 0);                        // column 0, row 0
 
 Controls that are needed later are **fields** of the form, e.g. `private readonly ListView fileList = new() { … };`. `readonly` means the field always points to the same control.
 
-### 13.3 Events and drag & drop
+###  Events and drag & drop
 
 ```csharp
 runButton.Click += async (_, _) => await RunAsync();
@@ -780,7 +780,7 @@ For drag & drop, `AllowDrop = true` must be set on the control. Then:
 - **`DragEnter`**: decide whether to accept. We accept file drops (`DataFormats.FileDrop`) when not running.
 - **`DragDrop`**: receive them. `e.Data.GetData(DataFormats.FileDrop)` is a `string[]` of paths.
 
-### 13.4 Staying responsive: `async`/`await`
+###  Staying responsive: `async`/`await`
 
 Reading a PDF takes a moment. If the UI thread did it, the window would freeze. The rule in WinForms: **only the UI thread may touch controls, and it must never be blocked.**
 
@@ -801,7 +801,7 @@ private async Task AnalyzeAsync(string path)
 
 While a file is being read, its entry in `files` is `(path, null)` and the list shows "wird gelesen …". "Auswerten" stays disabled until all are read.
 
-### 13.5 State and refresh
+###  State and refresh
 
 The window keeps a few pieces of state:
 
@@ -818,7 +818,7 @@ After any change, `RefreshAll()` rebuilds the list, the groups, the name boxes a
 
 **`UpdateButtons`** enables "Auswerten" only when there are files, none still being read, and every group has a name. Unknown forms start with an empty name, so the button stays disabled until the user types one, and the yellow box shows where.
 
-### 13.6 The run and the dialogs
+###  The run and the dialogs
 
 `RunAsync`:
 1. Validates: folder given, folder exists, files present, names present. Problems show a `MessageBox`.
@@ -828,13 +828,13 @@ After any change, `RefreshAll()` rebuilds the list, the groups, the name boxes a
 
 > **A bug we hit:** the first version did `var cancel = TaskDialogButton.Cancel; cancel.Text = "Abbrechen";`. The built-in buttons' text can't be changed, which throws `InvalidOperationException`. The fix: `new TaskDialogButton("Abbrechen")`. Read the docs of UI classes carefully; some objects are shared or "standard".
 
-### 13.7 Settings: `AppSettings`
+###  Settings: `AppSettings`
 
 The last target folder is stored as JSON in `%APPDATA%\AnamneseExtractor\settings.json`. Every error is swallowed on purpose: failing to remember a folder is no reason to bother the user. That's one of the few places where an empty `catch` is right, and the comment says why.
 
 ---
 
-## 14. Tests
+## Tests
 
 Tests are code that checks code. Run them with `dotnet test`. The project uses **xUnit**.
 
@@ -889,7 +889,7 @@ The most valuable test is `BatchTests.Mixed_batch_writes_one_workbook_per_form_a
 
 ---
 
-## 15. Building, publishing, CI
+## Building, publishing, CI
 
 ```powershell
 dotnet build                                               # Debug build, for development
@@ -912,7 +912,7 @@ PDFium and SkiaSharp are **native** libraries (C/C++), not .NET. The last settin
 
 ---
 
-## 16. Debugging tips
+## Debugging tips
 
 - **Breakpoints:** in VS Code or Visual Studio, click left of a line number, then start debugging (F5). Execution stops there; hover over variables to see their values.
 - **Debugging a test:** in VS Code's *Testing* panel, or Visual Studio's *Test Explorer*, right-click a test → *Debug Test*.
@@ -922,7 +922,7 @@ PDFium and SkiaSharp are **native** libraries (C/C++), not .NET. The last settin
 
 ---
 
-## 17. Exercises
+## Exercises
 
 Ordered from easy to harder. Run `dotnet test` after each one.
 
@@ -938,7 +938,7 @@ Ordered from easy to harder. Run `dotnet test` after each one.
 
 ---
 
-## 18. Glossary
+## Glossary
 
 | Term | Meaning |
 |---|---|
