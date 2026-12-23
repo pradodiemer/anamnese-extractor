@@ -4,7 +4,7 @@ namespace AnamneseExtractor;
 
 internal sealed class MainForm : Form
 {
-    private static readonly Color MissingNameColor = Color.FromArgb(255, 244, 200);
+    private static readonly string[] ListExtensions = [".xlsm", ".xlsx"];
 
     private readonly BatchProcessor processor = new(FormRegistry.LoadEmbedded());
     private readonly AppSettings settings = AppSettings.Load();
@@ -12,13 +12,14 @@ internal sealed class MainForm : Form
     /// <summary>Files in the order they were added. Value is null while the file is still being read.</summary>
     private readonly List<(string Path, BatchItem? Item)> files = [];
 
-    /// <summary>Names the user typed, per group key. Groups without an entry use their automatic name.</summary>
-    private readonly Dictionary<string, string> typedNames = [];
-
-    private List<FormGroup> groups = [];
     private bool running;
 
-    private readonly TextBox folderBox = new() { Dock = DockStyle.Fill };
+    private readonly TextBox listBox = new()
+    {
+        Dock = DockStyle.Fill,
+        AllowDrop = true,
+        PlaceholderText = "Excel-Datei der Untersuchungsliste auswählen oder hierher ziehen",
+    };
     private readonly ListView fileList = new()
     {
         Dock = DockStyle.Fill,
@@ -37,18 +38,11 @@ internal sealed class MainForm : Form
         Dock = DockStyle.Fill,
         AllowDrop = true,
     };
-    private readonly TableLayoutPanel namesPanel = new()
-    {
-        Dock = DockStyle.Fill,
-        ColumnCount = 3,
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-    };
     private readonly ProgressBar progressBar = new() { Dock = DockStyle.Fill, Height = 22 };
     private readonly Label progressLabel = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Button runButton = new()
     {
-        Text = "Auswerten",
+        Text = "Eintragen",
         AutoSize = true,
         Padding = new Padding(16, 4, 16, 4),
         Anchor = AnchorStyles.Right,
@@ -64,15 +58,15 @@ internal sealed class MainForm : Form
         Text = "Anamnese-Auswertung";
         Font = new Font("Segoe UI", 9.5f);
         AutoScaleMode = AutoScaleMode.Font;
-        Size = new Size(860, 700);
-        MinimumSize = new Size(640, 520);
+        Size = new Size(860, 640);
+        MinimumSize = new Size(640, 460);
         StartPosition = FormStartPosition.CenterScreen;
         AllowDrop = true;
 
         BuildLayout();
         WireEvents();
 
-        folderBox.Text = settings.LastTargetFolder ?? string.Empty;
+        listBox.Text = settings.LastListFile ?? string.Empty;
         RefreshAll();
     }
 
@@ -90,23 +84,23 @@ internal sealed class MainForm : Form
             ColumnCount = 1,
             Padding = new Padding(12),
         };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // target folder
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // list caption
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // list file
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // file list caption
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // file list
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // list buttons
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // names
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // progress
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // run button
 
-        // 1. Target folder
-        var folderRow = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 3, AutoSize = true };
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        folderRow.Controls.Add(new Label { Text = "Zielordner:", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font(Font, FontStyle.Bold) }, 0, 0);
-        folderRow.Controls.Add(folderBox, 1, 0);
-        folderRow.Controls.Add(browseButton, 2, 0);
-        root.Controls.Add(folderRow, 0, 0);
+        // 1. The Untersuchungsliste to fill
+        var listRow = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 3, AutoSize = true };
+        listRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        listRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listRow.Controls.Add(new Label { Text = "Untersuchungsliste:", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font(Font, FontStyle.Bold) }, 0, 0);
+        listRow.Controls.Add(listBox, 1, 0);
+        listRow.Controls.Add(browseButton, 2, 0);
+        root.Controls.Add(listRow, 0, 0);
+        toolTip.SetToolTip(listBox, "Die Excel-Datei (.xlsm), in die die Bögen eingetragen werden. Vorher wird automatisch ein Backup angelegt.");
 
         // 2./3. File list with an empty-state hint on top
         root.Controls.Add(new Label
@@ -126,33 +120,17 @@ internal sealed class MainForm : Form
         listButtons.Controls.AddRange([addButton, removeButton, clearButton]);
         root.Controls.Add(listButtons, 0, 3);
 
-        // 5. File names
-        var namesBox = new GroupBox
-        {
-            Text = "Name der Excel-Datei(en)",
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8),
-            Margin = new Padding(3, 10, 3, 3),
-        };
-        namesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        namesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        namesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        namesBox.Controls.Add(namesPanel);
-        root.Controls.Add(namesBox, 0, 4);
-
-        // 6. Progress
+        // 5. Progress
         var progressRow = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 2, AutoSize = true, Margin = new Padding(3, 10, 3, 3) };
         progressRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
         progressRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         progressRow.Controls.Add(progressBar, 0, 0);
         progressRow.Controls.Add(progressLabel, 1, 0);
-        root.Controls.Add(progressRow, 0, 5);
+        root.Controls.Add(progressRow, 0, 4);
 
-        // 7. Run
+        // 6. Run
         runButton.Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold);
-        root.Controls.Add(runButton, 0, 6);
+        root.Controls.Add(runButton, 0, 5);
 
         Controls.Add(root);
         AcceptButton = runButton;
@@ -160,17 +138,16 @@ internal sealed class MainForm : Form
 
     private void WireEvents()
     {
-        browseButton.Click += (_, _) => BrowseFolder();
+        browseButton.Click += (_, _) => BrowseList();
         addButton.Click += (_, _) => PickFiles();
         removeButton.Click += (_, _) => RemoveSelected();
         clearButton.Click += (_, _) =>
         {
             files.Clear();
-            typedNames.Clear();
             RefreshAll();
         };
         runButton.Click += async (_, _) => await RunAsync();
-        folderBox.TextChanged += (_, _) => UpdateButtons();
+        listBox.TextChanged += (_, _) => UpdateButtons();
 
         fileList.KeyDown += (_, e) =>
         {
@@ -181,7 +158,7 @@ internal sealed class MainForm : Form
         };
         fileList.SelectedIndexChanged += (_, _) => UpdateButtons();
 
-        foreach (Control target in new Control[] { this, fileList, dropHint })
+        foreach (Control target in new Control[] { this, fileList, dropHint, listBox })
         {
             target.DragEnter += OnDragEnter;
             target.DragDrop += OnDragDrop;
@@ -203,6 +180,9 @@ internal sealed class MainForm : Form
         }
     }
 
+    private static bool IsListFile(string path) =>
+        ListExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) && File.Exists(path);
+
     private void PickFiles()
     {
         using var dialog = new OpenFileDialog
@@ -222,6 +202,13 @@ internal sealed class MainForm : Form
         var newFiles = new List<string>();
         foreach (var p in paths)
         {
+            // An Excel file dropped anywhere is the list to fill, not a form.
+            if (IsListFile(p))
+            {
+                listBox.Text = p;
+                continue;
+            }
+
             // A dropped folder adds the PDFs directly inside it.
             List<string> candidates;
             try
@@ -288,22 +275,24 @@ internal sealed class MainForm : Form
         RefreshAll();
     }
 
-    private void BrowseFolder()
+    private void BrowseList()
     {
-        using var dialog = new FolderBrowserDialog
+        using var dialog = new OpenFileDialog
         {
-            Description = "Ordner, in dem die Excel-Dateien und Bilder gespeichert werden",
-            UseDescriptionForTitle = true,
-            ShowNewFolderButton = true,
+            Title = "Untersuchungsliste auswählen",
+            Filter = "Untersuchungslisten (*.xlsm;*.xlsx)|*.xlsm;*.xlsx|Alle Dateien (*.*)|*.*",
+            Multiselect = false,
         };
-        if (Directory.Exists(folderBox.Text))
+        string current = listBox.Text.Trim();
+        if (File.Exists(current))
         {
-            dialog.InitialDirectory = folderBox.Text;
+            dialog.InitialDirectory = Path.GetDirectoryName(current);
+            dialog.FileName = Path.GetFileName(current);
         }
 
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
-            folderBox.Text = dialog.SelectedPath;
+            listBox.Text = dialog.FileName;
         }
     }
 
@@ -312,8 +301,6 @@ internal sealed class MainForm : Form
     private void RefreshAll()
     {
         RefreshList();
-        groups = processor.Group(files.Where(f => f.Item is not null).Select(f => f.Item!));
-        RebuildNames();
         UpdateButtons();
     }
 
@@ -357,98 +344,31 @@ internal sealed class MainForm : Form
         }
 
         var id = item.Identification!;
-        string drawings = item.Form.HasImages ? " · mit Zeichnungen" : string.Empty;
         return id.Method switch
         {
-            IdentificationMethod.Filename => (id.FormId!, "erkannt am Dateinamen" + drawings, string.Empty, SystemColors.WindowText),
-            IdentificationMethod.FieldSignature => (id.FormId!, "erkannt an den Formularfeldern" + drawings, string.Empty, SystemColors.WindowText),
-            _ => ("? unbekannt", "Formular unbekannt – Dateiname nötig", "Das Formular wurde nicht erkannt. Bitte unten einen Namen für die Excel-Datei eingeben.", Color.DarkGoldenrod),
+            IdentificationMethod.Filename => (id.FormId!, "erkannt am Dateinamen", string.Empty, SystemColors.WindowText),
+            IdentificationMethod.FieldSignature => (id.FormId!, "erkannt an den Formularfeldern", string.Empty, SystemColors.WindowText),
+            _ => ("? unbekannt", "Formular unbekannt – Untersuchung später in der Liste wählen",
+                  "Das Formular wurde nicht erkannt. Name und Daten werden eingetragen; die „durchgeführte Untersuchung“ bitte in der Liste von Hand auswählen.",
+                  Color.DarkGoldenrod),
         };
     }
-
-    private void RebuildNames()
-    {
-        namesPanel.SuspendLayout();
-        namesPanel.Controls.Clear();
-        namesPanel.RowStyles.Clear();
-        namesPanel.RowCount = Math.Max(groups.Count, 1);
-
-        if (groups.Count == 0)
-        {
-            namesPanel.Controls.Add(new Label
-            {
-                Text = "Wird automatisch vorgeschlagen, sobald Dateien in der Liste sind.",
-                AutoSize = true,
-                ForeColor = SystemColors.GrayText,
-                Margin = new Padding(3, 6, 3, 6),
-            }, 0, 0);
-            namesPanel.SetColumnSpan(namesPanel.Controls[0], 3);
-        }
-
-        int unknownIndex = 0;
-        int unknownCount = groups.Count(g => !g.IsKnown);
-        for (int i = 0; i < groups.Count; i++)
-        {
-            var group = groups[i];
-            string caption = group.IsKnown ? group.Caption() : group.Caption(unknownCount > 1 ? ++unknownIndex : 0);
-            var box = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                Text = typedNames.TryGetValue(group.Key, out var typed) ? typed : group.DefaultName,
-                PlaceholderText = group.IsKnown ? string.Empty : "Bitte Dateinamen eingeben",
-                Tag = group,
-            };
-            ColorNameBox(box);
-            box.TextChanged += (_, _) =>
-            {
-                var g = (FormGroup)box.Tag!;
-                if (box.Text == g.DefaultName)
-                {
-                    typedNames.Remove(g.Key);
-                }
-                else
-                {
-                    typedNames[g.Key] = box.Text;
-                }
-
-                ColorNameBox(box);
-                UpdateButtons();
-            };
-            if (!group.IsKnown)
-            {
-                toolTip.SetToolTip(box, "Das Formular wurde nicht erkannt. Bitte einen Namen für die Excel-Datei eingeben.");
-            }
-
-            namesPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            namesPanel.Controls.Add(new Label { Text = caption + ":", AutoSize = true, Anchor = AnchorStyles.Left }, 0, i);
-            namesPanel.Controls.Add(box, 1, i);
-            namesPanel.Controls.Add(new Label { Text = ".xlsx", AutoSize = true, Anchor = AnchorStyles.Left }, 2, i);
-        }
-
-        namesPanel.ResumeLayout();
-    }
-
-    private static void ColorNameBox(TextBox box) =>
-        box.BackColor = string.IsNullOrWhiteSpace(box.Text) ? MissingNameColor : SystemColors.Window;
-
-    private bool AllNamesPresent() =>
-        groups.All(g => !string.IsNullOrWhiteSpace(typedNames.TryGetValue(g.Key, out var t) ? t : g.DefaultName));
 
     private void UpdateButtons()
     {
         bool analyzing = files.Any(f => f.Item is null);
-        runButton.Enabled = !running && !analyzing && files.Count > 0 && AllNamesPresent();
+        bool hasList = listBox.Text.Trim().Length > 0;
+        runButton.Enabled = !running && !analyzing && files.Count > 0 && hasList;
         addButton.Enabled = !running;
         removeButton.Enabled = !running && fileList.SelectedItems.Count > 0;
         clearButton.Enabled = !running && files.Count > 0;
         browseButton.Enabled = !running;
-        folderBox.Enabled = !running;
-        namesPanel.Enabled = !running;
+        listBox.Enabled = !running;
 
         string reason = running ? string.Empty
-            : files.Count == 0 ? "Noch keine Dateien in der Liste."
+            : !hasList ? "Bitte zuerst die Untersuchungsliste auswählen."
+            : files.Count == 0 ? "Noch keine Bögen in der Liste."
             : analyzing ? "Dateien werden noch gelesen …"
-            : !AllNamesPresent() ? "Bitte für jedes Formular einen Dateinamen eingeben."
             : string.Empty;
         toolTip.SetToolTip(runButton, reason);
         if (!running)
@@ -461,92 +381,115 @@ internal sealed class MainForm : Form
 
     private async Task RunAsync()
     {
-        string folder = folderBox.Text.Trim();
-        if (folder.Length == 0)
-        {
-            Error(ErrorMessages.NoTargetFolder);
-            return;
-        }
-
-        if (!Directory.Exists(folder))
-        {
-            Error(ErrorMessages.TargetFolderMissing);
-            return;
-        }
-
+        string list = listBox.Text.Trim().Trim('"');
         if (files.Count == 0)
         {
             Error(ErrorMessages.NoFiles);
             return;
         }
 
-        if (!AllNamesPresent())
-        {
-            Error(ErrorMessages.NameMissing);
-            return;
-        }
-
-        if (groups.Count > 1 && !ConfirmSeveralForms())
-        {
-            return;
-        }
-
-        settings.LastTargetFolder = folder;
-        settings.Save();
-
-        var failed = files.Where(f => f.Item is { Form.Succeeded: false }).Select(f => f.Item!).ToList();
-        var names = groups.ToDictionary(g => g.Key, g => typedNames.TryGetValue(g.Key, out var t) ? t : g.DefaultName);
-        var runGroups = groups;
+        var items = files.Where(f => f.Item is not null).Select(f => f.Item!).ToList();
         int total = files.Count;
 
         running = true;
         UpdateButtons();
-        progressBar.Value = 0;
-        var progress = new Progress<ProcessingProgress>(p =>
-        {
-            progressBar.Maximum = Math.Max(p.Total, 1);
-            progressBar.Value = Math.Min(p.Done, progressBar.Maximum);
-            progressLabel.Text = p.Done >= p.Total ? "Speichern …" : $"Datei {p.Done + 1} von {p.Total}: {p.CurrentFile}";
-        });
+        progressBar.Style = ProgressBarStyle.Marquee;
+        progressLabel.Text = "Liste wird gelesen …";
 
         try
         {
-            var result = await Task.Run(() => processor.Run(runGroups, names, folder, failed, progress));
+            // First a preview: what goes where. Nothing is written yet.
+            var plan = await Task.Run(() => processor.Prepare(items, list));
+            progressBar.Style = ProgressBarStyle.Blocks;
+            if (!Confirm(plan, total))
+            {
+                progressLabel.Text = "Abgebrochen – die Liste wurde nicht verändert.";
+                return;
+            }
+
+            settings.LastListFile = list;
+            settings.Save();
+
+            progressBar.Style = ProgressBarStyle.Marquee;
+            progressLabel.Text = $"Eintragen in {Path.GetFileName(list)} …";
+            var result = await Task.Run(() => processor.Run(items, list));
             progressLabel.Text = "Fertig.";
-            using var summary = new SummaryForm(result, total, folder);
+            using var summary = new SummaryForm(result, total);
             summary.ShowDialog(this);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is ListException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             // Only the documented German texts are shown; other messages may be technical or quote file contents.
+            progressLabel.Text = string.Empty;
             Error(ErrorMessages.IsInputError(ex) ? ex.Message : ErrorMessages.RunFailed);
         }
         finally
         {
             running = false;
+            progressBar.Style = ProgressBarStyle.Blocks;
             progressBar.Value = 0;
             UpdateButtons();
         }
     }
 
-    private bool ConfirmSeveralForms()
+    /// <summary>Shows what will be entered and asks before anything is written.</summary>
+    private bool Confirm(ListPlan plan, int total)
     {
-        // Custom buttons: the text of the built-in Cancel button can't be changed.
-        var proceed = new TaskDialogButton("Fortfahren");
+        int entries = plan.Placements.Count;
+        if (entries == 0)
+        {
+            using var summary = new SummaryForm(
+                new RunResult { ListPath = plan.ListPath }.WithMessages(plan),
+                total);
+            summary.ShowDialog(this);
+            return false;
+        }
+
+        int persons = plan.NewPersons;
+        int grey = entries - persons;
+        string text =
+            $"{Plural(entries, "Bogen wird", "Bögen werden")} in „{Path.GetFileName(plan.ListPath)}“ eingetragen:\n" +
+            $"• {persons} in weißen Zeilen (neue Personen)\n" +
+            $"• {grey} in grauen Zeilen (weitere Untersuchungen bereits eingetragener Personen)\n";
+        if (plan.Skipped.Count > 0)
+        {
+            text += $"\n{Plural(plan.Skipped.Count, "Bogen wird", "Bögen werden")} nicht eingetragen (Gründe in der Zusammenfassung).\n";
+        }
+
+        if (plan.Warnings.Count > 0)
+        {
+            text += $"{Plural(plan.Warnings.Count, "Hinweis", "Hinweise")} zum Prüfen folgen in der Zusammenfassung.\n";
+        }
+
+        text += "\nVor dem Eintragen wird automatisch ein Backup der Liste angelegt.";
+
+        var proceed = new TaskDialogButton("Eintragen");
         var cancel = new TaskDialogButton("Abbrechen");
         var page = new TaskDialogPage
         {
             Caption = Text,
-            Heading = "Es wurden verschiedene Formulare erkannt",
-            Text = string.Join("\n", groups.Select((g, i) => "• " + g.Caption(g.IsKnown ? 0 : i + 1))) +
-                   "\n\nBei „Fortfahren“ wird für jedes Formular eine eigene Excel-Datei erstellt.",
-            Icon = TaskDialogIcon.Warning,
+            Heading = "In die Untersuchungsliste eintragen?",
+            Text = text,
+            Icon = TaskDialogIcon.Information,
             Buttons = { proceed, cancel },
             DefaultButton = proceed,
         };
         return TaskDialog.ShowDialog(this, page) == proceed;
     }
 
+    private static string Plural(int n, string one, string many) => n == 1 ? $"1 {one}" : $"{n} {many}";
+
     private void Error(string message) =>
         MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+}
+
+internal static class RunResultExtensions
+{
+    /// <summary>A result for a plan that enters nothing: shows the reasons without touching the list.</summary>
+    public static RunResult WithMessages(this RunResult result, ListPlan plan)
+    {
+        result.Problems.AddRange(plan.Skipped);
+        result.Warnings.AddRange(plan.Warnings);
+        return result;
+    }
 }

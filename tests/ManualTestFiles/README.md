@@ -1,10 +1,13 @@
 # Manual test files
 
-Files for testing `Anamnese-Auswertung.exe` by hand, e.g. before a release or after the PDF forms were reworked.
+Files for testing `Anamnese-Auswertung.exe` by hand, e.g. before a release or after the PDF forms or the Untersuchungsliste were changed.
 
-**All names and data are invented.** Never put real patient forms in this folder: it is committed to Git.
+**All names and data are invented.** Never put real patient forms or a filled list in this folder: it is committed to Git.
 
-The files are generated from the blank forms in `samples/blank/` by `tests/AnamneseExtractor.Tests/ManualTestFileGenerator.cs`. To regenerate them, for example after the blank forms changed:
+- The PDFs are generated from the blank forms in `samples/blank/` by `tests/AnamneseExtractor.Tests/ManualTestFileGenerator.cs`.
+- `Untersuchungsliste_Vorlage.xlsm` is an **empty** Untersuchungsliste without customer data (the same file as `tests/AnamneseExtractor.Tests/Templates/`).
+
+To regenerate the PDFs, for example after the blank forms changed:
 
 ```powershell
 $env:GENERATE_MANUAL_TEST_FILES = "1"; dotnet test --filter ManualTestFileGenerator; Remove-Item Env:GENERATE_MANUAL_TEST_FILES
@@ -12,45 +15,55 @@ $env:GENERATE_MANUAL_TEST_FILES = "1"; dotnet test --filter ManualTestFileGenera
 
 > If field names in the reworked forms change, the generator's `Text(...)`, `Check(...)` and `Radio(...)` calls must be updated first. The error message lists the field names that exist.
 
-The expected results below were observed with version 0.1.0 on the original forms. Dates in file names come from the Untersuchungsdatum in the forms; only "ohne Untersuchungsdatum" depends on the day of the test.
+The expected results below were observed with version 0.2.0 on the original forms and the template.
 
-## How to test
+## How to test (version 2)
 
-Use an empty target folder for each scenario, or check the " (01)" behaviour on purpose (scenario 08).
+**Before each scenario, copy `Untersuchungsliste_Vorlage.xlsm` to a test folder outside the repository** (e.g. the Desktop) and choose that copy as "Untersuchungsliste". The tool writes into the list and puts a backup next to it, so never test with the template itself.
 
-| # | Folder / action | Expected result |
+Rows: each person has a block of 4 rows, starting at row 10: white rows 10, 14, 18, …; grey rows below each white row.
+
+| # | Files / action | Expected result |
 |---|---|---|
-| 01 | Drop all files of **`01 Einzelne Formulare`** | List shows G 20, G 24, G 25, G 35, G 37 and Arbeiten im Freien, each "erkannt am Dateinamen". G 24 and Arbeiten im Freien say "mit Zeichnungen".<br>After "Auswerten": the "verschiedene Formulare" dialog appears; choose **Fortfahren**. The run produces:<br>• 6 Excel files `2026121x - Ergebnisse Anamnesebogen G XX.xlsx`<br>• 2 PNGs: `20261216 - … G 24 - Musterfrau, Anna.png` (two blue circles on the hands, red square on the back) and `20261220 - … Arbeiten im Freien - Sommer, Paul.png` (blue circle, red square). |
-| 01b | Same, but choose **Abbrechen** | Nothing is written. |
-| 02 | **`02 Umbenannte Dateien`** | `Scan_0815.pdf` → G 37 and `Mueller_Hans.pdf` → Arbeiten im Freien, both "erkannt an den Formularfeldern". |
-| 03 | **`03 Gemischter Stapel`** | Dialog lists G 20 (2 Dateien), G 24 (1 Datei), G 37 (1 Datei). The G 20 workbook is named `20261203 - …`, the most recent of the two dates, and has two patient columns. |
-| 04 | **`04 Unbekanntes Formular`** | Status "Formular unbekannt – Dateiname nötig". The name box is empty and yellow, and **Auswerten stays disabled** until a name is typed. The workbook gets exactly the typed name. |
-| 05 | **`05 Fehlerfälle`** (all 6 files) | All rows red "⚠ nicht lesbar". Hover shows the reason:<br>• `Beschaedigt - abgeschnitten.pdf`: damaged<br>• `Eingescannt - ohne Formularfelder.pdf`: no form fields (printed/scanned/flattened)<br>• `Foto als PDF umbenannt.pdf`, `Foto vom Formular.jpg`, `Notiz.txt`: not a PDF<br>• `Passwortgeschuetzt (Kennwort test).pdf`: password-protected<br>"Auswerten" → summary "0 von 6 Dateien … 6 Dateien brauchen Aufmerksamkeit" with the same reasons. No files are written. |
-| 05b | Mix one file of `05` into scenario 01 | The good files are processed; the summary lists the bad one. |
-| 06 | **`06 Sonderfälle`** | G 20 (2) and G 24 (3), each in one workbook.<br>• **Kurzformat** `8.12.26` is read as 08.12.2026, so the G 20 workbook is `20261208 - …`.<br>• **ohne Untersuchungsdatum**: that column's date is ignored for the name.<br>• **ohne Namen**: PNG named after the file: `20261207 - … G 24 - Anamnesebogen G 24 - ohne Namen.png`.<br>• **Sonderzeichen**: `O'Neill / Müller: Test?` becomes `… - O'Neill _ Müller_ Test_, Zoë.png`.<br>• **ohne Markierungen**: PNG of the empty diagrams. |
-| 07 | **`07 Großer Stapel G 20`** (15 files) | Progress bar counts "Datei 1 von 15" … One workbook `20261115 - … G 20.xlsx` with 15 patient columns. |
-| 08 | Run scenario 01 **twice** into the same folder | Second run writes `… (01).xlsx` / `… (01).png`; nothing is overwritten. |
-| 09 | Leave **Zielordner** empty, then "Auswerten" | Error "Bitte zuerst einen Zielordner auswählen …". |
-| 10 | Type a **non-existent folder**, then "Auswerten" | Error "Der angegebene Zielordner existiert nicht …". |
-| 11 | Drop the **folder** `07 Großer Stapel G 20` itself | All 15 PDFs are added. |
-| 12 | Drop the same file twice | It appears only once. |
-| 13 | Select rows, press **Entfernen** or the Delete key; **Liste leeren** | Rows disappear; names update. |
-| 14 | Edit a suggested name, then add another file of the same form | The edited name is kept. |
-| 15 | Summary → **Ordner öffnen** | Explorer opens the target folder. |
-| 16 | Restart the app | The last target folder is filled in. |
+| 01 | Drop all files of **`01 Einzelne Formulare`**, then **Eintragen** | The confirmation says 6 forms in white rows. Rows 10–30, one person each, sorted as the files were added: name, first name, birth date, job, Untersuchungsdatum (e.g. Mustermann Erika: 14.03.1985, 15.12.2026), "teilgenommen", and in "durchgeführte Untersuchung" the dropdown entry: Lärm (G20), Haut (G24), Fahr-, Steuer-, Überwachungstätigkeit (G25), Bildschirmarbeitsplätze (G37), Arbeiten im Freien.<br>**G 35** (Test Jonas): "G 35" is written as text; the summary warns that it is not in the dropdown. Geschlecht stays empty (no form has the field yet). |
+| 01b | Same, but choose **Abbrechen** in the confirmation | Nothing is written, no backup appears. |
+| 02 | **`02 Umbenannte Dateien`** | `Scan_0815.pdf` → G 37 and `Mueller_Hans.pdf` → Arbeiten im Freien, both "erkannt an den Formularfeldern", both entered. |
+| 03 | **`03 Gemischter Stapel`** | 4 people in white rows 10–22: two G 20, one G 24, one G 37. |
+| 04 | **`04 Unbekanntes Formular`** | Status "Formular unbekannt". It is still entered in row 10, with "durchgeführte Untersuchung" empty; the summary asks to choose it by hand in row 10. |
+| 05 | **`05 Fehlerfälle`** (all 6 files) | All rows red "⚠ nicht lesbar"; hover shows the reason (damaged, no form fields, not a PDF, password). "Eintragen" → no confirmation; the summary appears straight away with all 6 files under "Nicht eingetragen" and their reasons. The list and its folder stay unchanged (no backup). |
+| 05b | Mix one file of `05` into scenario 01 | The 6 good files are entered; the summary lists the bad one with its reason. |
+| 06 | **`06 Sonderfälle`** | 4 entered, 1 not entered:<br>• **Kurzformat** `8.12.26` → Untersuchungsdatum 08.12.2026.<br>• **ohne Untersuchungsdatum** → that cell stays empty.<br>• **ohne Namen** → not entered, "bitte von Hand eintragen".<br>• **Sonderzeichen** → `O'Neill / Müller: Test?`, `Zoë` exactly as in the form.<br>• **ohne Markierungen** → entered normally. |
+| 07 | **`07 Großer Stapel G 20`** (15 files) | Progress bar counts up to 15; 15 people in white rows 10–66, dates 01.11.–15.11.2026. |
+| 08 | **Grey row:** drop `01` and `07` together | 21 entered, 20 people. Mustermann Erika is in both folders (same birth date): her second G 20 goes into the **grey row** below her white row, with only "durchgeführte Untersuchung" filled; A–G show her white row's values. The summary warns that the dates differ (the grey row shows the white row's date). |
+| 09 | Run scenario 08 **again** on the same list | No confirmation; the summary lists all 21 as "bereits eingetragen", without the G 35 hint (nothing is entered). The list is not changed and no new backup is made. |
+| 10 | Run scenario 01 on the list from 07 | The 6 people from `01` go into the next free white rows after row 66; Mustermann Erika, already in the list, gets a grey row. |
+| 11 | **List open in Excel**, then "Eintragen" | Message "… ist gerade geöffnet …"; nothing written. Close Excel and try again: works. |
+| 12 | Choose a **different Excel file** (e.g. any `.xlsx` without the sheet "Untersuchungsliste") | Message that this is not an Untersuchungsliste; nothing written. |
+| 13 | No list chosen | "Eintragen" stays disabled. |
+| 14 | Drop the `.xlsm` copy onto the window | It is taken as the Untersuchungsliste, not as a form. |
+| 15 | Drop the **folder** `07 Großer Stapel G 20` itself | All 15 PDFs are added. |
+| 16 | Drop the same file twice; select rows and press **Entfernen** / Delete; **Liste leeren** | Same file appears once; rows disappear. |
+| 17 | Summary → **Liste öffnen** | Excel opens the list. |
+| 18 | Restart the app | The last list is filled in. |
 
-## What to check in the Excel files
+## What to check in Excel after a run
 
-- Row 1 "Datei" and column A are frozen; column A is at most ~45 characters wide, data columns ~30; long text wraps.
-- G 24 and Arbeiten im Freien have a row "Bild der Zeichnungen" with the PNG name.
-- Values match the PDF. Spot checks for `01`:
-  - **G 20:** "Optionsfeld 18" = `85 – 89 dB ( A )`, "Ohrgeräusche Tinnitus" = `Ja`, "Knall" = `X`, "Bermerkungen …" has two lines.
-  - **G 25:** "ja_4" = `Ja` (Herz/Kreislauf); all other Ja/Nein rows = `Nein`.
-  - **G 37:** "Unschärfe_2" = `X`. That field is really "Wirbelsäulenerkrankungen"; see `documentation/Issues in the original PDF forms.md`, F1.
-- Dates like `15.12.2026` and values like `125/80` are text, not converted to numbers or dates.
+Open the filled copy with macros enabled:
+
+- **No repair prompt** when opening.
+- Dates in "Geburtsdatum" and "Untersuchungsdatum" are real dates (right-aligned, `TT.MM.JJJJ`), not text.
+- The **grey rows** show the copied name, date etc. (formulas recalculated on open).
+- The **dropdowns** in "Geschlecht", "Teilnahme", "Untersuchungsart" and "durchgeführte Untersuchung" still work.
+- Header, logo, the other sheets and the **button "Sortieren und Daten übernehmen"** are unchanged. Press the button once on a test copy: it must work as before. *(Not tested automatically.)*
+- Next to the list: `<Name> - Backup JJJJMMTT-HHMMSS.xlsm`, identical to the list before the run.
 
 ## Known limitations seen in these tests
 
-- The labels in column A are the forms' field names, including their mistakes (`Optionsfeld 18`, `ja_2`, `Unschärfe_2`). They will improve when the forms are reworked.
-- The PNG of "Arbeiten im Freien" includes a sliver of the next text line below the drawings, because of the 10 pt margin around the images.
+- "Geschlecht" stays empty until the forms get that field (see `documentation/Issues in the original PDF forms.md`, A12).
+- G 35 is written as text until the list's dropdown gets a G 35 entry (same document, L1).
+- A grey row can't show a date of its own: its "Untersuchungsdatum" is a formula copying the white row. A second form of the same examination with another date is therefore treated as already entered on later runs.
 - These files were filled by a program, not by a PDF reader. Also test with forms filled by hand in the readers the patient guide supports.
+
+## Version 1
+
+Version 1 (separate Excel files per form type and a PNG of the drawings) is available as release `v0.1.0`. Its manual test table is in this file's Git history.

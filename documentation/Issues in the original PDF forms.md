@@ -11,8 +11,8 @@ The findings come from reading every form field with the extraction tool: names,
 | | Meaning | Count |
 |---|---|---|
 | 🔴 | **Wrong or lost data.** Ticking one answer silently clears another, or a contradictory answer is possible. Fix before going live. | 7 |
-| 🟠 | **Wrong control type or missing field.** Something on the paper can't be filled in, or a choice that should be exclusive isn't. | 21 |
-| 🟡 | **Naming.** Field names are what appears in column A of the Excel file, so they must be clear and unique. | 36 |
+| 🟠 | **Wrong control type or missing field.** Something on the paper can't be filled in, or a choice that should be exclusive isn't. | 22 |
+| 🟡 | **Naming.** The tool finds the values for the Untersuchungsliste by field name (and version 1 used the names as Excel labels), so names must be clear, unique and the same in every form. | 36 |
 | ⚪ | **Printed text.** Spelling or content on the page itself. | 10 |
 
 ---
@@ -22,7 +22,7 @@ The findings come from reading every form field with the extraction tool: names,
 | # | Prio | Issue | Fix |
 |---|---|---|---|
 | A1 | 🟡 | **Umlauts stored as codes.** Field names contain `#C3#A4` instead of `ä` (e.g. `T#C3#A4tigkeit`). The tool decodes them, but other programs show the codes. | Rename the fields with real umlauts. In Acrobat: *Prepare Form → field → Properties → Name*. |
-| A2 | 🟡 | **Header fields are named differently in every form:**<br>• `Datum der Untersuchung` / `Untersuchungsdatum` (G 20) / `Datum` (Freien)<br>• `Erlernter Beruf` / `Erlernter_Beruf` (G 20) / `Erlernet Beruf` (G 35)<br>• `Ausgeübte Tätigkeit` / `Tätigkeit` (G 20)<br>• `Arbeitgeber` / `Betrieb` (Freien) | Use the same names in every form:<br>`Name`, `Vorname`, `Geburtsdatum`, `Untersuchungsdatum`, `Erlernter Beruf`, `Ausgeübte Tätigkeit`, `Arbeitgeber`, `Untersuchungsart`. The tool relies on `Name`, `Vorname` and the date field for file names. |
+| A2 | 🟡 | **Header fields are named differently in every form:**<br>• `Datum der Untersuchung` / `Untersuchungsdatum` (G 20) / `Datum` (Freien)<br>• `Erlernter Beruf` / `Erlernter_Beruf` (G 20) / `Erlernet Beruf` (G 35)<br>• `Ausgeübte Tätigkeit` / `Tätigkeit` (G 20)<br>• `Arbeitgeber` / `Betrieb` (Freien) | Use the same names in every form:<br>`Name`, `Vorname`, `Geburtsdatum`, `Untersuchungsdatum`, `Erlernter Beruf`, `Ausgeübte Tätigkeit`, `Arbeitgeber`, `Untersuchungsart`. The tool reads `Name`, `Vorname`, `Geburtsdatum`, `Ausgeübte Tätigkeit` and the date field into the Untersuchungsliste. It knows today's variants; a new name must be added to `forms.json` (`listFields`). |
 | A3 | 🟡 | **Radio buttons have meaningless export values.** Every option's internal value is `1`, `2`, `3` or `Yes`. The tool therefore has to guess the answer from the text printed next to the button. | In each radio button's properties set *Radio Button Choice* to the visible text: `Ja`, `Nein`, `Erstuntersuchung`, `Nachuntersuchung`, `überwiegend` … The tool prefers these values when they are meaningful. |
 | A4 | 🟡 | **Dots in names.** Acrobat treats `.` as a separator and splits the field into parent and child, which breaks names apart. Examples:<br>• `Subtoxisch-kummulat.` + ` Ekzem der Hände_Nein` (G 24)<br>• `Bel.` + ` EKG` and `Nach Hep.` + `-A Impfung` (G 35)<br>• `Hauterkrankungen i` + `d` + ` Familie?` (Freien) | Never use `.` in a field name. Write `Bel EKG`, `Hauterkrankungen in der Familie`. |
 | A5 | 🟡 | **"Erst-/Nachuntersuchung" group is named after its first option** (`Erstuntersuchung`), although it also holds "Nachuntersuchung". Affects G 20, G 24, G 25, G 35, G 37. | Rename the group to `Untersuchungsart`. |
@@ -32,6 +32,7 @@ The findings come from reading every form field with the extraction tool: names,
 | A9 | 🟡 | **No form version inside the PDF.** Once the forms are reworked, old and new versions will circulate, and the tool can't tell them apart. | Add a hidden, read-only text field `Formularversion` with a value like `G20-2027-01`. |
 | A10 | 🟠 | **Nothing records who filled in the form** (patient, doctor or staff). | Add a radio group `Ausgefüllt von` with `Patient/in`, `Arzt/Ärztin` and `Personal`, if management wants this. |
 | A11 | 🟡 | **Inconsistent file names:** `Anamnesebogen G 20+.pdf`, `G 35.pdf`, `Anamnese_Arbeitsmedizinische Vorsorge_Arbeiten im Freien 2025.pdf`. | Use one scheme, e.g. `Anamnesebogen G 35 Arbeitsaufenthalt im Ausland.pdf` and `Anamnesebogen Arbeiten im Freien.pdf`. The tool reads the form from the file name first. |
+| A12 | 🟠 | **No field for Geschlecht.** The Untersuchungsliste has a column "Geschlecht" (m/w/d), but no form asks for it, so the column stays empty. | Add a field `Geschlecht`, ideally a radio group with `m`, `w`, `d` (or `männlich`, `weiblich`, `divers`; the tool turns those into m/w/d). |
 
 ---
 
@@ -139,6 +140,16 @@ The nine Ja/Nein questions are wired as follows (row = position on the page, top
 
 ---
 
+## Related: the Untersuchungsliste (Excel)
+
+Not a PDF issue, but found while connecting the forms to the list:
+
+| # | Prio | Issue | Fix |
+|---|---|---|---|
+| L1 | 🟠 | **G 35 is missing from the dropdown** "durchgeführte Untersuchung" (sheet `Untersuchungsart`, column B: Lärm (G20), Haut (G24), Fahr-, Steuer-, Überwachungstätigkeit (G25), Bildschirmarbeitsplätze (G37), Arbeiten im Freien, Grippeschutzimpfungen). The tool writes "G 35" as text and warns. | Add an entry containing "G35", e.g. `Arbeitsaufenthalt im Ausland (G35)`, to the dropdown range of every list version. The tool then uses it automatically. Check that the "Auswertung" sheets count the new entry. |
+
+---
+
 ## Suggested order of work
 
 1. **🔴 items:** C1–C3, D1, G1–G3. These cause wrong data today, even without the tool.
@@ -148,5 +159,5 @@ The nine Ja/Nein questions are wired as follows (row = position on the page, top
 
 ### After reworking a form
 
-- Replace the file in `samples/blank/` and run `dotnet test`. If the identifying field names changed, update `signatureFields` in `src/AnamneseExtractor.Core/forms.json`.
-- Fill in one copy by hand in Acrobat Reader and run it through the tool: every answer should appear in the right row with a readable label.
+- Replace the file in `samples/blank/` and run `dotnet test`. If the identifying field names changed, update `signatureFields` in `src/AnamneseExtractor.Core/forms.json`; if Name, Vorname, Geburtsdatum, Tätigkeit or the date got a name the tool doesn't know yet, add it under `listFields`.
+- Fill in one copy by hand in Acrobat Reader and enter it into a copy of a list with the tool: the row should show the right person, date and examination.

@@ -1,36 +1,42 @@
 [
   {
     "formId": "G 20",
+    "listMatch": "G20",
     "displayName": "Lärm",
     "filenamePatterns": [ "(?<![A-Za-zÄÖÜäöüß])G\\s*20(?!\\d)" ],
     "signatureFields": [ "Spitzenschalldruckpegel", "Ohroperationen_ja", "Tonaudiometrie in Luftleitung", "Beratung zum Gehörschutz" ]
   },
   {
     "formId": "G 24",
+    "listMatch": "G24",
     "displayName": "Hauterkrankungen",
     "filenamePatterns": [ "(?<![A-Za-zÄÖÜäöüß])G\\s*24(?!\\d)" ],
     "signatureFields": [ "Hautschutzplan vorhanden", "Hautschutzplan angewandt", "Vorstellung beim Hautarzt", "Neurodermitis" ]
   },
   {
     "formId": "G 25",
+    "listMatch": "G25",
     "displayName": "Fahr-, Steuer-, Überwachungstätigkeit",
     "filenamePatterns": [ "(?<![A-Za-zÄÖÜäöüß])G\\s*25(?!\\d)" ],
     "signatureFields": [ "Stehversuch nach Romberg", "Dämmerungssehen", "Hörtest Flüstersprache 5 m", "Marihuana Haschisch" ]
   },
   {
     "formId": "G 35",
+    "listMatch": "G35",
     "displayName": "Arbeitsaufenthalt im Ausland",
     "filenamePatterns": [ "(?<![A-Za-zÄÖÜäöüß])G\\s*35(?!\\d)" ],
     "signatureFields": [ "Erkrankungen des Herz-Kreislaufsystems", "der Nieren und ableitenden Harnwege", "Tine-Test", "Anti-HBs quantitativ" ]
   },
   {
     "formId": "G 37",
+    "listMatch": "G37",
     "displayName": "Bildschirmarbeitsplatz",
     "filenamePatterns": [ "(?<![A-Za-zÄÖÜäöüß])G\\s*37(?!\\d)" ],
     "signatureFields": [ "Doppelbilder", "Druckgefühl", "Blendempfindlichkeit", "Muskelverspannungen" ]
   },
   {
     "formId": "Arbeiten im Freien",
+    "listMatch": "Arbeiten im Freien",
     "displayName": "Arbeitsmedizinische Vorsorge Arbeiten im Freien",
     "filenamePatterns": [ "Arbeiten\\s*im\\s*Freien", "(?<![A-Za-zÄÖÜäöüß])Freien(?![A-Za-zÄÖÜäöüß])" ],
     "signatureFields": [ "Beschäftigungsbeginn", "Betrieb", "Handekzem", "Beugeekzem Ellenbogen" ],

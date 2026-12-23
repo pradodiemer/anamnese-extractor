@@ -2,34 +2,31 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AnamneseExtractor.Core;
-using ClosedXML.Excel;
+using static AnamneseExtractor.Tests.ListTestHelpers;
 
 namespace AnamneseExtractor.Tests;
 
 /// <summary>
 /// Data-driven tests over the synthetic cases in Fixtures/fixtures.json (all people invented).
-/// Each case fills a blank form, then checks extraction, identification, naming and the Excel output.
+/// Each case fills a blank form, then checks extraction, identification and the entry in the Untersuchungsliste.
 /// </summary>
 public class FixtureTests
 {
-    /// <summary>"Today" for every BatchProcessor here, so fallback dates are predictable.</summary>
-    public static readonly DateOnly Today = new(2026, 12, 22);
-
     private readonly FormRegistry registry = FormRegistry.LoadEmbedded();
     private readonly BatchProcessor processor;
 
     public FixtureTests()
     {
-        processor = new BatchProcessor(registry, () => Today);
+        processor = new BatchProcessor(registry, () => new DateTime(2026, 12, 23, 10, 30, 0));
     }
 
     public static IEnumerable<object[]> CaseIds() => Fixture.All.Select(c => new object[] { c.Id });
 
-    // ------------------------------------------------------------------ per case: extraction, identification, naming
+    // ------------------------------------------------------------------ per case: extraction and identification
 
     [Theory]
     [MemberData(nameof(CaseIds))]
-    public void Extracts_identifies_and_names(string id)
+    public void Extracts_and_identifies(string id)
     {
         var c = Fixture.Get(id);
         string pdf = c.Build(TestFiles.NewTempFolder());
@@ -50,203 +47,107 @@ public class FixtureTests
             Assert.True(actual is not null, $"{id}: no field '{label}'. Present: {string.Join(" | ", form.Fields.Select(f => f.Label))}");
             Assert.True(expected == actual, $"{id}: '{label}'\n  expected: {Show(expected)}\n  actual:   {Show(actual)}");
         }
-
-        // The PNG name, exactly as BatchProcessor builds it for known forms.
-        string imageBase = ImageBaseName(c.FormId!, FileNaming.ExamDate(form, registry.DateFieldsFor(c.FormId)), FileNaming.PatientName(form));
-        if (c.ImageBaseName is not null)
-        {
-            Assert.Equal(c.ImageBaseName, imageBase);
-        }
-
-        AssertUsableFileName(imageBase);
     }
 
-    // ------------------------------------------------------------------ per case: whole pipeline into Excel
+    // ------------------------------------------------------------------ per case: whole pipeline into the list
 
     [Theory]
     [MemberData(nameof(CaseIds))]
-    public void Batch_writes_the_values_as_text_into_excel(string id)
+    public void Each_case_is_entered_into_the_list_as_plain_values(string id)
     {
         var c = Fixture.Get(id);
-        string pdf = c.Build(TestFiles.NewTempFolder());
-        string output = TestFiles.NewTempFolder();
+        string folder = TestFiles.NewTempFolder();
+        string pdf = c.Build(folder);
+        string list = CopyTemplate(folder);
 
         var item = processor.Analyze(pdf);
         Assert.True(item.Form.Succeeded, $"{id}: {item.Form.Error}");
-        var groups = processor.Group([item]);
-        var group = Assert.Single(groups);
-        Assert.Equal(c.FormId, group.FormId);
+        var record = processor.Record(item);
+        var result = processor.Run([item], list);
 
-        string excelBase = FileNaming.DefaultExcelBaseName(c.FormId!, c.ExamDate ?? Today);
-        Assert.Equal(excelBase, group.DefaultName);
-
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, []);
-
-        Assert.True(result.Problems.Count == 0, $"{id}: {string.Join("; ", result.Problems.Select(p => $"{p.File}: {p.Message}"))}");
-        Assert.Equal(1, result.ProcessedCount);
-        string xlsx = Path.Combine(output, excelBase + ".xlsx");
-        Assert.True(File.Exists(xlsx), $"{id}: {xlsx} missing. Written: {string.Join(", ", result.WrittenFiles)}");
-
-        if (item.Form.HasImages && c.ImageBaseName is not null)
+        if (!record.HasName)
         {
-            Assert.True(File.Exists(Path.Combine(output, c.ImageBaseName + ".png")),
-                $"{id}: PNG '{c.ImageBaseName}.png' missing. Written: {string.Join(", ", result.WrittenFiles.Select(Path.GetFileName))}");
+            Assert.Equal(0, result.EnteredCount);
+            Assert.Equal((c.FileName, ErrorMessages.NoName), Assert.Single(result.Problems));
+            return;
         }
 
-        using var wb = new XLWorkbook(xlsx);
-        var ws = wb.Worksheet(1);
-        Assert.Equal(ExcelWriter.FileRowLabel, ws.Cell(1, 1).GetString());
-        Assert.Equal(c.FileName, ws.Cell(1, 2).GetString());
-        AssertCells(ws, column: 2, c);
+        Assert.True(result.Problems.Count == 0, $"{id}: {string.Join("; ", result.Problems.Select(p => $"{p.File}: {p.Message}"))}");
+        Assert.Equal(1, result.EnteredCount);
+
+        var cells = ListCells(list);
+        AssertText(cells, "A10", record.Name, id);
+        AssertText(cells, "B10", record.Vorname, id);
+        AssertText(cells, "E10", record.Taetigkeit, id);
+
+        // The examination comes from the list's own dropdown (G 35 is not in it and is written as is).
+        string exam = cells["I10"].InnerText;
+        Assert.Contains(registry.ListMatchFor(c.FormId!).Replace(" ", ""), exam.Replace(" ", ""), StringComparison.OrdinalIgnoreCase);
+
+        // A readable exam date is a real date; one that can't be read stays text and is pointed out.
+        if (record.ExamDate is { } date)
+        {
+            Assert.Equal(date.ToDateTime(TimeOnly.MinValue).ToOADate().ToString(CultureInfo.InvariantCulture), cells["F10"].CellValue!.Text);
+        }
+        else if (record.ExamDateText.Length > 0)
+        {
+            AssertText(cells, "F10", record.ExamDateText, id);
+            Assert.Contains(ErrorMessages.DateUnreadable(c.FileName, "Untersuchungsdatum"), result.Warnings);
+        }
+    }
+
+    /// <summary>Text cells hold exactly the text: no formula, nothing Excel could turn into a number or a link.</summary>
+    private static void AssertText(Dictionary<string, DocumentFormat.OpenXml.Spreadsheet.Cell> cells, string reference, string expected, string id)
+    {
+        var cell = cells[reference];
+        Assert.Null(cell.CellFormula);
+        if (expected.Length > 0)
+        {
+            Assert.True(cell.DataType?.Value == DocumentFormat.OpenXml.Spreadsheet.CellValues.InlineString, $"{id}: {reference} is not text");
+        }
+
+        Assert.True(expected == cell.InnerText, $"{id}: {reference}\n  expected: {Show(expected)}\n  actual:   {Show(cell.InnerText)}");
     }
 
     // ------------------------------------------------------------------ all cases in one batch
 
     [Fact]
-    public void Mixed_batch_of_all_fixtures_groups_by_form_and_keeps_every_value()
+    public void All_cases_in_one_batch_are_entered_or_reported()
     {
-        string input = TestFiles.NewTempFolder();
-        string output = TestFiles.NewTempFolder();
-        var cases = Fixture.All;
-        var items = cases.Select(c => processor.Analyze(c.Build(input))).ToList();
+        string folder = TestFiles.NewTempFolder();
+        var items = Fixture.All.Select(c => processor.Analyze(c.Build(folder))).ToList();
         Assert.All(items, i => Assert.True(i.Form.Succeeded, $"{i.FileName}: {i.Form.Error}"));
+        string list = CopyTemplate(folder);
 
-        var groups = processor.Group(items);
+        var result = processor.Run(items, list);
 
-        // One group per form, in the order the forms first appear, with the latest exam date (or today) in the name.
-        var expectedGroups = cases.GroupBy(c => c.FormId!).ToList();
-        Assert.Equal(expectedGroups.Select(g => g.Key).ToArray(), groups.Select(g => g.FormId).ToArray());
-        foreach (var (expected, actual) in expectedGroups.Zip(groups))
-        {
-            Assert.Equal(expected.Select(c => c.FileName).ToArray(), actual.Items.Select(i => i.FileName).ToArray());
-            var dates = expected.Where(c => c.ExamDate is not null).Select(c => c.ExamDate!.Value).ToList();
-            Assert.Equal(FileNaming.DefaultExcelBaseName(expected.Key, dates.Count > 0 ? dates.Max() : Today), actual.DefaultName);
-        }
+        Assert.Equal(items.Count, result.EnteredCount + result.Problems.Count);
+        Assert.All(result.Problems, p => Assert.Contains(p.Message, new[] { ErrorMessages.NoName, ErrorMessages.AlreadyEntered }));
 
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, []);
-        Assert.True(result.Problems.Count == 0, string.Join("; ", result.Problems.Select(p => $"{p.File}: {p.Message}")));
-        Assert.Equal(cases.Count, result.ProcessedCount);
-
-        foreach (var group in groups)
-        {
-            using var wb = new XLWorkbook(Path.Combine(output, group.DefaultName + ".xlsx"));
-            var ws = wb.Worksheet(1);
-            foreach (var c in cases.Where(c => c.FormId == group.FormId))
-            {
-                var header = ws.Row(1).CellsUsed().Single(x => x.GetString() == c.FileName);
-                AssertCells(ws, header.Address.ColumnNumber, c);
-            }
-        }
+        var layout = ListLayout.Read(list);
+        Assert.Equal(result.NewPersons, layout.Blocks.Count(b => !b.IsFree));
     }
 
-    // ------------------------------------------------------------------ Excel robustness
-
-    /// <summary>
-    /// An Excel cell holds at most 32,767 characters. A very long entry (e.g. a pasted report) must not cost the whole
-    /// workbook: the file is still written and the cell holds as much of the text as fits.
-    /// (Judgement call: truncating the one cell is the most useful outcome; losing every patient of the group is not.)
-    /// </summary>
+    /// <summary>Text pasted from Word can contain a vertical tab or other control characters Excel cannot store.</summary>
     [Fact]
-    public void Text_longer_than_an_excel_cell_does_not_lose_the_workbook()
+    public void Control_characters_in_values_do_not_break_the_list()
     {
-        const int ExcelCellLimit = 32767;
-        string input = TestFiles.NewTempFolder();
-        string output = TestFiles.NewTempFolder();
-        string longText = string.Concat(Enumerable.Repeat("Beschwerden seit Jahren, Details siehe Befund. ", 900)).Trim(); // ≈ 42,000 chars
-        Assert.True(longText.Length > ExcelCellLimit);
-
-        string pdf = TestFiles.Fill(TestFiles.G37, Path.Combine(input, "Anamnesebogen G 37 - Lang.pdf"), f => f
-            .Text("Name", "Langtext").Text("Vorname", "Lina").Text("Datum der Untersuchung", "03.04.2024")
-            .Text("Bemerkungen Erläuterungen:", longText));
-        string other = TestFiles.Fill(TestFiles.G37, Path.Combine(input, "Anamnesebogen G 37 - Kurz.pdf"), f => f
-            .Text("Name", "Kurz").Text("Vorname", "Kai").Text("Datum der Untersuchung", "02.04.2024"));
-
-        var item = processor.Analyze(pdf);
-        Assert.Equal(longText, item.Form.GetValue("Bemerkungen Erläuterungen:"));
-
-        var groups = processor.Group([item, processor.Analyze(other)]);
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, []);
-
-        Assert.True(result.Problems.Count == 0, string.Join("; ", result.Problems.Select(p => $"{p.File}: {p.Message}")));
-        string xlsx = Path.Combine(output, "20240403 - Ergebnisse Anamnesebogen G 37.xlsx");
-        Assert.True(File.Exists(xlsx));
-        using var wb = new XLWorkbook(xlsx);
-        var ws = wb.Worksheet(1);
-        string cell = ws.Cell(RowOf(ws, "Bemerkungen Erläuterungen:"), 2).GetString();
-        Assert.True(cell.Length is > 1000 and <= ExcelCellLimit, $"cell length {cell.Length}");
-        Assert.StartsWith(cell[..1000], longText);
-        Assert.Equal("Kurz", ws.Cell(RowOf(ws, "Name"), 3).GetString());
-    }
-
-    /// <summary>Text pasted from Word can contain a vertical tab (soft line break) or other control characters.</summary>
-    [Fact]
-    public void Control_characters_in_values_do_not_break_the_workbook()
-    {
-        string input = TestFiles.NewTempFolder();
-        string output = TestFiles.NewTempFolder();
-        string pdf = TestFiles.Fill(TestFiles.G25, Path.Combine(input, "Anamnesebogen G 25 - Steuer.pdf"), f => f
+        string folder = TestFiles.NewTempFolder();
+        string pdf = TestFiles.Fill(TestFiles.G25, Path.Combine(folder, "Anamnesebogen G 25 - Steuer.pdf"), f => f
             .Text("Name", "Steuer").Text("Vorname", "Zeichen").Text("Datum der Untersuchung", "03.04.2024")
-            .Text("Medikamente", "Zeile 1\vZeile 2\u0001Ende"));
+            .Text("Ausgeübte Tätigkeit", "Zeile 1\vZeile 2\u0001Ende"));
+        string list = CopyTemplate(folder);
 
-        var groups = processor.Group([processor.Analyze(pdf)]);
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, []);
+        var result = processor.Run([processor.Analyze(pdf)], list);
 
         Assert.Empty(result.Problems);
-        using var wb = new XLWorkbook(Path.Combine(output, "20240403 - Ergebnisse Anamnesebogen G 25.xlsx"));
-        var ws = wb.Worksheet(1);
-        string cell = ws.Cell(RowOf(ws, "Medikamente"), 2).GetString();
-        Assert.Contains("Zeile 1", cell);
-        Assert.Contains("Zeile 2", cell);
-        Assert.Contains("Ende", cell);
-    }
-
-    // ------------------------------------------------------------------ helpers
-
-    private string ImageBaseName(string formId, DateOnly? examDate, string patient) =>
-        FileNaming.ImageBaseName(FileNaming.DefaultExcelBaseName(formId, examDate ?? Today), patient);
-
-    /// <summary>A file name Windows accepts and that is valid UTF-16 (no half surrogate pairs).</summary>
-    private static void AssertUsableFileName(string baseName)
-    {
-        Assert.InRange(baseName.Length, 1, 150);
-        Assert.DoesNotContain(baseName, ch => Path.GetInvalidFileNameChars().Contains(ch));
-        Assert.False(baseName.EndsWith('.') || baseName.EndsWith(' '), $"'{baseName}' ends with a dot or blank");
-        for (int i = 0; i < baseName.Length; i++)
-        {
-            if (char.IsHighSurrogate(baseName[i]))
-            {
-                Assert.True(i + 1 < baseName.Length && char.IsLowSurrogate(baseName[i + 1]), $"Lone high surrogate at {i} in '{baseName}'");
-                i++;
-            }
-            else
-            {
-                Assert.False(char.IsLowSurrogate(baseName[i]), $"Lone low surrogate at {i} in '{baseName}'");
-            }
-        }
-    }
-
-    private static void AssertCells(IXLWorksheet ws, int column, Fixture c)
-    {
-        foreach (var (label, expected) in c.Values)
-        {
-            var cell = ws.Cell(RowOf(ws, label), column);
-            Assert.False(cell.HasFormula, $"{c.Id}: '{label}' was written as a formula");
-            Assert.True(cell.DataType is XLDataType.Text or XLDataType.Blank, $"{c.Id}: '{label}' has type {cell.DataType}");
-            string actual = cell.GetString();
-            Assert.True(expected == actual, $"{c.Id}: Excel '{label}'\n  expected: {Show(expected)}\n  actual:   {Show(actual)}");
-        }
-    }
-
-    private static int RowOf(IXLWorksheet ws, string label)
-    {
-        var cell = ws.Column(1).CellsUsed().FirstOrDefault(x => x.GetString() == label);
-        Assert.True(cell is not null, $"No row '{label}' in column A");
-        return cell!.Address.RowNumber;
+        Assert.Equal("Zeile 1 Zeile 2 Ende", ListCells(list)["E10"].InnerText);
     }
 
     private static string Show(string? s) =>
         s is null ? "<null>" : "\"" + s.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") + "\"" + $" (len {s.Length})";
 }
+
 
 /// <summary>One case of Fixtures/fixtures.json.</summary>
 public sealed class Fixture

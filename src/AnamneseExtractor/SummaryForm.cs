@@ -4,12 +4,12 @@ using AnamneseExtractor.Core;
 
 namespace AnamneseExtractor;
 
-/// <summary>Shown after a run: what was written, and every file that could not be processed, with the reason.</summary>
+/// <summary>Shown after a run: what was entered, what was not (with the reason), and what to check.</summary>
 internal sealed class SummaryForm : Form
 {
-    public SummaryForm(RunResult result, int totalFiles, string targetFolder)
+    public SummaryForm(RunResult result, int totalFiles)
     {
-        Text = "Auswertung abgeschlossen";
+        Text = "Eintragen abgeschlossen";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(720, 520);
         MinimumSize = new Size(480, 320);
@@ -17,7 +17,8 @@ internal sealed class SummaryForm : Form
         ShowInTaskbar = false;
         MinimizeBox = false;
 
-        bool hasProblems = result.Problems.Count > 0;
+        int notEntered = result.Problems.Select(p => p.File).Distinct().Count();
+        bool attention = notEntered > 0 || result.Warnings.Count > 0;
 
         var headline = new Label
         {
@@ -26,10 +27,12 @@ internal sealed class SummaryForm : Form
             Height = 48,
             Padding = new Padding(12, 12, 12, 0),
             Font = new Font(Font.FontFamily, 11f, FontStyle.Bold),
-            ForeColor = hasProblems ? Color.DarkOrange : Color.DarkGreen,
-            Text = hasProblems
-                ? $"{result.ProcessedCount} von {totalFiles} Dateien wurden ausgewertet. {Plural(result.Problems.Select(p => p.File).Distinct().Count(), "Datei braucht", "Dateien brauchen")} Aufmerksamkeit."
-                : $"Alle {result.ProcessedCount} Dateien wurden ausgewertet.",
+            ForeColor = attention ? Color.DarkOrange : Color.DarkGreen,
+            Text = notEntered > 0
+                ? $"{result.EnteredCount} von {totalFiles} Bögen wurden eingetragen. {Plural(notEntered, "Bogen wurde", "Bögen wurden")} nicht eingetragen."
+                : result.Warnings.Count > 0
+                    ? $"Alle {result.EnteredCount} Bögen wurden eingetragen. Bitte die Hinweise prüfen."
+                    : $"Alle {result.EnteredCount} Bögen wurden eingetragen.",
         };
 
         var details = new TextBox
@@ -42,16 +45,16 @@ internal sealed class SummaryForm : Form
             Text = BuildDetails(result),
         };
 
-        var openFolder = new Button { Text = "Ordner öffnen", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-        openFolder.Click += (_, _) =>
+        var openList = new Button { Text = "Liste öffnen", AutoSize = true, Padding = new Padding(8, 2, 8, 2), Enabled = File.Exists(result.ListPath) };
+        openList.Click += (_, _) =>
         {
             try
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{targetFolder}\"") { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(result.ListPath) { UseShellExecute = true });
             }
             catch (Exception)
             {
-                MessageBox.Show(this, "Der Ordner konnte nicht geöffnet werden.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Die Liste konnte nicht geöffnet werden.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
 
@@ -73,7 +76,7 @@ internal sealed class SummaryForm : Form
             Padding = new Padding(8),
         };
         buttons.Controls.Add(close);
-        buttons.Controls.Add(openFolder);
+        buttons.Controls.Add(openList);
 
         var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 12, 0) };
         body.Controls.Add(details);
@@ -88,7 +91,7 @@ internal sealed class SummaryForm : Form
         var sb = new StringBuilder();
         if (result.Problems.Count > 0)
         {
-            sb.AppendLine("Diese Dateien konnten nicht (vollständig) verarbeitet werden:");
+            sb.AppendLine("Nicht eingetragen – bitte von Hand übertragen oder prüfen:");
             sb.AppendLine();
             foreach (var (file, message) in result.Problems)
             {
@@ -100,7 +103,7 @@ internal sealed class SummaryForm : Form
 
         if (result.Warnings.Count > 0)
         {
-            sb.AppendLine("Hinweise:");
+            sb.AppendLine("Eingetragen, aber bitte prüfen:");
             foreach (var w in result.Warnings)
             {
                 sb.AppendLine($"• {w}");
@@ -109,13 +112,21 @@ internal sealed class SummaryForm : Form
             sb.AppendLine();
         }
 
-        if (result.WrittenFiles.Count > 0)
+        if (result.EnteredCount > 0)
         {
-            sb.AppendLine("Gespeicherte Dateien:");
-            foreach (var f in result.WrittenFiles)
-            {
-                sb.AppendLine($"• {Path.GetFileName(f)}");
-            }
+            sb.AppendLine($"Eingetragen in: {Path.GetFileName(result.ListPath)}");
+            sb.AppendLine($"   {result.NewPersons} in weißen Zeilen, {result.EnteredCount - result.NewPersons} in grauen Zeilen.");
+            sb.AppendLine("   Danach in Excel wie gewohnt „Sortieren und Daten übernehmen“ verwenden.");
+        }
+        else
+        {
+            sb.AppendLine("Die Liste wurde nicht verändert.");
+        }
+
+        if (result.BackupPath is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"Backup der Liste vor dem Eintragen: {Path.GetFileName(result.BackupPath)}");
         }
 
         return sb.ToString().Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");

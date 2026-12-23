@@ -22,12 +22,6 @@ public static class FileNaming
     private static readonly string[] DmyFormats =
         ["d.M.yyyy", "d.M.yy", "d/M/yyyy", "d/M/yy", "d-M-yyyy", "d-M-yy"];
 
-    public static string DefaultExcelBaseName(string formId, DateOnly date) =>
-        Sanitize($"{date:yyyyMMdd} - Ergebnisse Anamnesebogen {formId}");
-
-    /// <summary>"YYYYMMDD - Ergebnisse Anamnesebogen G XX - Nachname, Vorname".</summary>
-    public static string ImageBaseName(string prefix, string patient) => Sanitize($"{prefix} - {patient}");
-
     /// <summary>"Nachname, Vorname"; whichever part exists; or the source file name when both are empty.</summary>
     public static string PatientName(ExtractedForm form)
     {
@@ -54,14 +48,6 @@ public static class FileNaming
         }
 
         return null;
-    }
-
-    /// <summary>Most recent examination date of the group, or today if none could be read.</summary>
-    public static DateOnly GroupDate(IEnumerable<ExtractedForm> forms, IEnumerable<string> dateFields, DateOnly today)
-    {
-        var fields = dateFields.ToList();
-        var dates = forms.Select(f => ExamDate(f, fields)).Where(d => d is not null).Select(d => d!.Value).ToList();
-        return dates.Count > 0 ? dates.Max() : today;
     }
 
     public static bool TryParseDate(string text, out DateOnly date)
