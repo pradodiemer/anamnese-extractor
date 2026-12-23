@@ -1,5 +1,4 @@
 using AnamneseExtractor.Core;
-using ClosedXML.Excel;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using static AnamneseExtractor.Tests.FailureModeHelpers;
@@ -12,11 +11,10 @@ namespace AnamneseExtractor.Tests;
 /// </summary>
 public sealed class FailureModeTests : IDisposable
 {
-    private static readonly DateOnly Today = new(2026, 12, 22);
     private const string SecretName = "Geheimname-Zyx";
     private const string SecretValue = "Befund-4711-vertraulich";
 
-    private readonly BatchProcessor processor = new(FormRegistry.LoadEmbedded(), () => Today);
+    private readonly BatchProcessor processor = new(FormRegistry.LoadEmbedded());
     private readonly string input = TestFiles.NewTempFolder();
     private readonly string output = TestFiles.NewTempFolder();
 
@@ -48,11 +46,6 @@ public sealed class FailureModeTests : IDisposable
     private string FilledG25(string fileName) =>
         TestFiles.Fill(TestFiles.G25, Path.Combine(input, fileName), f => f
             .Text("Name", SecretName).Text("Vorname", "Erika").Text("Datum der Untersuchung", "10.12.2026"));
-
-    private string FilledG24WithDrawing(string fileName) =>
-        TestFiles.Fill(TestFiles.G24, Path.Combine(input, fileName), f => f
-            .Text("Name", SecretName).Text("Vorname", "Anna").Text("Datum der Untersuchung", "05.11.2026")
-            .Square(2, 300, 530, 340, 600));
 
     // ================================================================= FieldExtractor.Extract: never throws
 
@@ -226,29 +219,6 @@ public sealed class FailureModeTests : IDisposable
         Assert.Equal(labels.Count, labels.Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.Equal(["Wert-A", "Wert-B", "Wert-C"], labels.Select(l => form.GetValue(l)!).Order().ToArray());
     }
-
-    [Fact]
-    public void Value_longer_than_an_excel_cell_does_not_lose_the_whole_workbook()
-    {
-        // Excel cells hold at most 32,767 characters; a pasted report in a free-text field can be longer.
-        var good = Item("gut.pdf", "G 20", ("Name", "Muster"), ("Bemerkungen", "kurz"));
-        var huge = Item("riesig.pdf", "G 20", ("Name", "Beispiel"), ("Bemerkungen", SecretValue + new string('x', 40_000)));
-        var groups = processor.Group([good, huge]);
-
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, []);
-
-        string xlsx = Path.Combine(output, "20261222 - Ergebnisse Anamnesebogen G 20.xlsx");
-        Assert.True(File.Exists(xlsx), "Die Excel-Datei wurde wegen eines einzelnen langen Werts gar nicht geschrieben.");
-        using (var wb = new XLWorkbook(xlsx))
-        {
-            Assert.Contains("gut.pdf", wb.Worksheet(1).Row(1).CellsUsed().Select(c => c.GetString()));
-        }
-
-        // The cut or skipped value must be pointed out, naming the file, without quoting the value.
-        Assert.Contains(Messages(result), m => m.Contains("riesig.pdf"));
-        AssertNoneContain(Messages(result), SecretValue, "Muster", "Beispiel");
-    }
-
     // ================================================================= FileNaming
 
     public static TheoryData<string> ReservedNames => ["CON", "nul", "COM1", "AUX ", "Con.txt"];
@@ -326,34 +296,10 @@ public sealed class FailureModeTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
-    // ================================================================= ExcelWriter
-
-    [Theory]
-    [InlineData("abcdefghijklmnopqrstuvwxyz0123'xyz")] // cut at 31 characters ends with an apostrophe
-    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀")]   // cut at 31 characters splits the emoji
-    [InlineData("History")]                             // reserved by Excel
-    [InlineData("'")]
-    [InlineData("[]:*?/\\")]
-    public void Any_typed_name_gives_a_valid_sheet(string name)
-    {
-        string path = Path.Combine(output, "Blatt.xlsx");
-        var form = new ExtractedForm { FilePath = "a.pdf", Fields = [new FieldValue("Feld", "Wert", 1, 0, 0)] };
-
-        ExcelWriter.Write(path, name, [form]);
-
-        using var wb = new XLWorkbook(path);
-        string sheet = wb.Worksheet(1).Name;
-        Assert.InRange(sheet.Length, 1, 31);
-        Assert.False(sheet.StartsWith('\'') || sheet.EndsWith('\''));
-        Assert.False(char.IsHighSurrogate(sheet[^1]));
-        Assert.NotEqual("history", sheet.ToLowerInvariant());
-        Assert.Equal("Wert", wb.Worksheet(1).Cell(2, 2).GetString());
-    }
-
-    // ================================================================= BatchProcessor.Run
+    // ================================================================= BatchProcessor.Run (into the Untersuchungsliste)
 
     [Fact]
-    public void Bad_files_are_reported_by_name_and_the_good_ones_are_still_written()
+    public void Bad_files_are_reported_by_name_and_the_good_ones_are_still_entered()
     {
         string good = FilledG25("Anamnesebogen G 25 Muster.pdf");
 
@@ -374,14 +320,13 @@ public sealed class FailureModeTests : IDisposable
 
         string[] bad = [notPdf, damaged, empty, gone, encrypted];
         var items = new[] { good }.Concat(bad).Select(processor.Analyze).ToList();
-        var failed = items.Where(i => !i.Form.Succeeded).ToList();
-        Assert.Equal(bad.Length, failed.Count);
+        Assert.Equal(bad.Length, items.Count(i => !i.Form.Succeeded));
+        string list = ListTestHelpers.CopyTemplate(output);
 
-        var result = processor.Run(processor.Group(items), new Dictionary<string, string>(), output, failed);
+        var result = processor.Run(items, list);
 
-        Assert.Equal(1, result.ProcessedCount);
-        Assert.True(File.Exists(Path.Combine(output, "20261210 - Ergebnisse Anamnesebogen G 25.xlsx")));
-        Assert.All(result.WrittenFiles, f => Assert.True(File.Exists(f)));
+        Assert.Equal(1, result.EnteredCount);
+        Assert.Equal(SecretName, ListTestHelpers.ListCells(list)["A10"].InnerText);
         foreach (var path in bad)
         {
             var problem = Assert.Single(result.Problems, p => p.File == Path.GetFileName(path));
@@ -392,156 +337,39 @@ public sealed class FailureModeTests : IDisposable
     }
 
     [Fact]
-    public void Source_deleted_after_reading_still_writes_the_data_and_reports_the_missing_picture()
+    public void Nothing_readable_leaves_the_list_and_its_folder_untouched()
     {
-        string pdf = FilledG24WithDrawing("Anamnesebogen G 24.pdf");
-        var item = processor.Analyze(pdf);
-        Assert.True(item.Form.HasImages);
-        File.Delete(pdf);
+        string list = ListTestHelpers.CopyTemplate(output);
+        byte[] before = File.ReadAllBytes(list);
+        string photo = Path.Combine(input, "Foto.pdf");
+        File.WriteAllBytes(photo, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
 
-        var result = processor.Run(processor.Group([item]), new Dictionary<string, string>(), output, []);
+        var result = processor.Run([processor.Analyze(photo)], list);
 
-        Assert.Equal(1, result.ProcessedCount);
-        Assert.True(File.Exists(Path.Combine(output, "20261105 - Ergebnisse Anamnesebogen G 24.xlsx")));
-        Assert.Empty(Directory.GetFiles(output, "*.png"));
-        var problem = Assert.Single(result.Problems);
-        Assert.Equal("Anamnesebogen G 24.pdf", problem.File);
-        Assert.Equal(ErrorMessages.ImageFailed("Anamnesebogen G 24.pdf"), problem.Message);
-        AssertNoneContain(Messages(result), SecretName, "Anna");
+        Assert.Equal(0, result.EnteredCount);
+        Assert.Null(result.BackupPath);
+        Assert.Single(result.Problems);
+        Assert.Equal(before, File.ReadAllBytes(list));
+        Assert.Single(Directory.GetFiles(output));
     }
 
     [Fact]
-    public void Target_folder_disappearing_during_the_run_is_reported_not_thrown()
+    public void A_read_only_list_is_reported_and_left_as_it_is()
     {
-        var a = Item("a.pdf", "G 20", ("Name", SecretName));
-        var b = Item("b.pdf", "G 37", ("Name", "Zweiter"));
-        var groups = processor.Group([a, b]);
-        var progress = new SyncProgress(p =>
+        string list = ListTestHelpers.CopyTemplate(output);
+        byte[] before = File.ReadAllBytes(list);
+        File.SetAttributes(list, FileAttributes.ReadOnly);
+        try
         {
-            // The folder stops being usable (USB stick pulled, network drive gone). A file in its place
-            // also stops ClosedXML from silently re-creating the folder.
-            if (p.Done == 0 && Directory.Exists(output))
-            {
-                Directory.Delete(output, recursive: true);
-                File.WriteAllText(output, string.Empty);
-            }
-        });
+            var ex = Assert.Throws<ListException>(() => processor.Run([Item("a.pdf", "G 20", ("Name", "Muster"))], list));
 
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, [], progress);
-
-        Assert.Equal(0, result.ProcessedCount);
-        Assert.Empty(result.WrittenFiles);
-        Assert.Contains(result.Problems, p => p.File == "a.pdf");
-        Assert.Contains(result.Problems, p => p.File == "b.pdf");
-        AssertNoneContain(Messages(result), SecretName, "Zweiter");
-    }
-
-    [Fact]
-    public void A_folder_named_like_the_workbook_does_not_stop_the_workbook()
-    {
-        Directory.CreateDirectory(Path.Combine(output, "20261222 - Ergebnisse Anamnesebogen G 20.xlsx"));
-        var groups = processor.Group([Item("a.pdf", "G 20", ("Name", "Muster"))]);
-
-        var result = processor.Run(groups, new Dictionary<string, string>(), output, []);
-
-        Assert.Empty(result.Problems);
-        Assert.True(File.Exists(Path.Combine(output, "20261222 - Ergebnisse Anamnesebogen G 20 (01).xlsx")));
-    }
-
-    [Fact]
-    public void Existing_workbook_that_is_open_in_excel_is_left_untouched()
-    {
-        string existing = Path.Combine(output, "20261222 - Ergebnisse Anamnesebogen G 20.xlsx");
-        File.WriteAllText(existing, "alte Auswertung");
-        var groups = processor.Group([Item("a.pdf", "G 20", ("Name", "Muster"))]);
-
-        RunResult result;
-        using (new FileStream(existing, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        {
-            result = processor.Run(groups, new Dictionary<string, string>(), output, []);
+            Assert.Equal(ErrorMessages.ListLocked, ex.Message);
+            Assert.Equal(before, File.ReadAllBytes(list));
         }
-
-        Assert.Empty(result.Problems);
-        Assert.Equal("alte Auswertung", File.ReadAllText(existing));
-        Assert.True(File.Exists(Path.Combine(output, "20261222 - Ergebnisse Anamnesebogen G 20 (01).xlsx")));
-    }
-
-    [Fact]
-    public void Missing_name_is_rejected_before_anything_is_written()
-    {
-        // Otherwise the known groups are written, the run aborts, and the retry writes them again as " (01)".
-        var known = Item("bekannt.pdf", "G 20", ("Name", "Muster"));
-        var unknown = Item("unbekannt.pdf", null, ("Feld A", "x"));
-        var groups = processor.Group([known, unknown]);
-        Assert.Equal(2, groups.Count);
-
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            processor.Run(groups, new Dictionary<string, string> { [groups[1].Key] = "   " }, output, []));
-
-        Assert.Equal(ErrorMessages.NameMissing, ex.Message);
-        Assert.Empty(Directory.GetFileSystemEntries(output));
-    }
-
-    [Fact]
-    public void Target_folder_errors_are_the_documented_german_messages()
-    {
-        var groups = processor.Group([Item("a.pdf", "G 20", ("Name", "Muster"))]);
-
-        var none = Assert.Throws<InvalidOperationException>(() => processor.Run(groups, new Dictionary<string, string>(), "  ", []));
-        var missing = Assert.Throws<InvalidOperationException>(() =>
-            processor.Run(groups, new Dictionary<string, string>(), Path.Combine(output, "gibt es nicht"), []));
-
-        Assert.Equal(ErrorMessages.NoTargetFolder, none.Message);
-        Assert.Equal(ErrorMessages.TargetFolderMissing, missing.Message);
-    }
-
-    [Fact]
-    public void Same_file_added_twice_overwrites_nothing()
-    {
-        string pdf = FilledG24WithDrawing("Anamnesebogen G 24.pdf");
-        var items = new[] { processor.Analyze(pdf), processor.Analyze(pdf) };
-
-        var result = processor.Run(processor.Group(items), new Dictionary<string, string>(), output, []);
-
-        Assert.Empty(result.Problems);
-        Assert.Equal(2, result.ProcessedCount);
-        Assert.Equal(result.WrittenFiles.Count, result.WrittenFiles.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(result.WrittenFiles.Count, Directory.GetFiles(output).Length);
-        Assert.Equal(2, Directory.GetFiles(output, "*.png").Length);
-    }
-
-    [Fact]
-    public void Two_unknown_forms_given_the_same_name_get_separate_workbooks()
-    {
-        var x = new BatchItem(Item("x.pdf", null, ("Feld A", "1")).Form, new FormIdentification(null, IdentificationMethod.Unknown, "?A"));
-        var y = new BatchItem(Item("y.pdf", null, ("Feld B", "2")).Form, new FormIdentification(null, IdentificationMethod.Unknown, "?B"));
-        var groups = processor.Group([x, y]);
-        var names = groups.ToDictionary(g => g.Key, _ => "Auswertung");
-
-        var result = processor.Run(groups, names, output, []);
-
-        Assert.Empty(result.Problems);
-        Assert.True(File.Exists(Path.Combine(output, "Auswertung.xlsx")));
-        Assert.True(File.Exists(Path.Combine(output, "Auswertung (01).xlsx")));
-    }
-
-    [Theory]
-    [InlineData("NUL")]
-    [InlineData("con")]
-    [InlineData("Ergebnis. . .")]
-    [InlineData("a/b\\c:d")]
-    public void Odd_typed_names_still_produce_a_real_workbook(string typed)
-    {
-        var groups = processor.Group([Item("x.pdf", null, ("Feld A", "1"))]);
-
-        var result = processor.Run(groups, new Dictionary<string, string> { [groups[0].Key] = typed }, output, []);
-
-        Assert.Empty(result.Problems);
-        string written = Assert.Single(result.WrittenFiles);
-        Assert.Equal(output, Path.GetDirectoryName(written));
-        Assert.Contains(written, Directory.GetFiles(output));
-        using var wb = new XLWorkbook(written);
-        Assert.Equal("1", wb.Worksheet(1).Cell(2, 2).GetString());
+        finally
+        {
+            File.SetAttributes(list, FileAttributes.Normal);
+        }
     }
 
     // ================================================================= messages
@@ -553,7 +381,9 @@ public sealed class FailureModeTests : IDisposable
 
         Assert.All(texts, t => Assert.False(string.IsNullOrWhiteSpace(t)));
         Assert.Equal(texts.Count, texts.Distinct().Count());
-        Assert.Contains("ImageX.pdf", ErrorMessages.ImageFailed("ImageX.pdf"));
-        Assert.Contains("Mappe.xlsx", ErrorMessages.ExcelFailed("Mappe.xlsx"));
+        string[] listTexts = [ErrorMessages.NoList, ErrorMessages.ListMissing, ErrorMessages.ListLocked, ErrorMessages.ListUnreadable, ErrorMessages.NotAList, ErrorMessages.ListWriteFailed, ErrorMessages.NoName, ErrorMessages.AlreadyEntered, ErrorMessages.ListFull];
+        Assert.Equal(listTexts.Length, listTexts.Distinct().Count());
+        Assert.Contains("Zeile 12", ErrorMessages.ExamUnknown("x.pdf", 12));
+        Assert.Contains("x.pdf", ErrorMessages.DateDiffers("x.pdf"));
     }
 }

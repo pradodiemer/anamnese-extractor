@@ -23,10 +23,6 @@ public class NamingTests
     public void Rejects_non_dates(string text) => Assert.False(FileNaming.TryParseDate(text, out _));
 
     [Fact]
-    public void Default_name_follows_the_convention() =>
-        Assert.Equal("20261215 - Ergebnisse Anamnesebogen G 20", FileNaming.DefaultExcelBaseName("G 20", new DateOnly(2026, 12, 15)));
-
-    [Fact]
     public void Sanitizes_illegal_characters() =>
         Assert.Equal("a_b_c", FileNaming.Sanitize("a/b:c"));
 
@@ -46,18 +42,46 @@ public class NamingTests
     }
 
     [Fact]
-    public void Group_date_is_the_latest_exam_date_or_today()
+    public void List_values_are_read_from_the_forms_own_field_names()
     {
-        var today = new DateOnly(2026, 12, 22);
-        string[] dateFields = ["Datum der Untersuchung"];
-        ExtractedForm Form(string date) => new()
+        var registry = FormRegistry.LoadEmbedded();
+        ExtractedForm Form(params (string Label, string Value)[] fields) => new()
         {
             FilePath = "x.pdf",
-            Fields = [new FieldValue("Datum der Untersuchung", date, 1, 0, 0)],
+            Fields = fields.Select(f => new FieldValue(f.Label, f.Value, 1, 0, 0)).ToList(),
         };
 
-        Assert.Equal(new DateOnly(2026, 12, 18), FileNaming.GroupDate([Form("10.12.2026"), Form("18.12.2026"), Form("")], dateFields, today));
-        Assert.Equal(today, FileNaming.GroupDate([Form(""), Form("unbekannt")], dateFields, today));
+        var g24 = PatientRecord.From(
+            Form(("Name", " Muster "), ("Vorname", "Erika\nMaria"), ("Geburtsdatum", "1.2.80"), ("Ausgeübte Tätigkeit", "Pflege"), ("Datum der Untersuchung", "10.12.2026")),
+            "G 24",
+            registry);
+        var freien = PatientRecord.From(
+            Form(("Name", "Becker"), ("Ausgeübte Tätigkeiten früher (Uv-Exposition)", "Maurer"), ("Ausgeübte Tätigkeit aktuell", "Dachdecker"), ("Datum", "11.12.2026")),
+            "Arbeiten im Freien",
+            registry);
+
+        Assert.Equal(("Muster", "Erika Maria", "Pflege"), (g24.Name, g24.Vorname, g24.Taetigkeit));
+        Assert.Equal(new DateOnly(1980, 2, 1), g24.BirthDate);
+        Assert.Equal(new DateOnly(2026, 12, 10), g24.ExamDate);
+        Assert.Equal("Dachdecker", freien.Taetigkeit);
+        Assert.Equal(new DateOnly(2026, 12, 11), freien.ExamDate);
+        Assert.Equal("G20", registry.ListMatchFor("G 20"));
+        Assert.Equal("Arbeiten im Freien", registry.ListMatchFor("Arbeiten im Freien"));
+    }
+
+    [Fact]
+    public void List_values_never_contain_characters_excel_cannot_store()
+    {
+        string pasted = "Zeile 1\vZeile 2\u0001Ende\uD800" + new string('x', 40_000) + "😀";
+
+        string s = PatientRecord.OneLine(pasted);
+
+        Assert.StartsWith("Zeile 1 Zeile 2 Ende", s);
+        Assert.True(s.Length <= PatientRecord.MaxCellLength);
+        Assert.DoesNotContain(s, char.IsControl);
+
+        // No half surrogate pairs: they would show up as replacement characters.
+        Assert.DoesNotContain(s.EnumerateRunes(), r => r == System.Text.Rune.ReplacementChar);
     }
 
     [Fact]

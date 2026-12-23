@@ -14,8 +14,8 @@ Each chapter explains the program, and the C# features are explained where the p
 6. [Small helpers: PdfNameDecoder, ErrorMessages](#6-small-helpers-pdfnamedecoder-errormessages)
 7. [Which form is it? FormRegistry, forms.json, FormIdentifier](#7-which-form-is-it-formregistry-formsjson-formidentifier)
 8. [Reading the fields: FieldExtractor](#8-reading-the-fields-fieldextractor)
-9. [File names and dates: FileNaming](#9-file-names-and-dates-filenaming)
-10. [Writing Excel: ExcelWriter](#10-writing-excel-excelwriter)
+9. [Dates, names and the list values: FileNaming, PatientRecord](#9-dates-names-and-the-list-values-filenaming-patientrecord)
+10. [Filling the Untersuchungsliste: ListLayout, ListPlanner, ListWriter](#10-filling-the-untersuchungsliste-listlayout-listplanner-listwriter)
 11. [The picture of the drawings: ImageSnapshot](#11-the-picture-of-the-drawings-imagesnapshot)
 12. [Putting it together: BatchProcessor](#12-putting-it-together-batchprocessor)
 13. [The window: WinForms](#13-the-window-winforms)
@@ -33,25 +33,31 @@ Doctors, staff or patients fill in occupational-medicine forms (G 20, G 24, …)
 
 1. **Reads every form field** (text, checkboxes, radio buttons) of each PDF.
 2. **Works out which form** each file is, e.g. G 20.
-3. **Writes one Excel file per form type:** field names in column A, one column per patient.
-4. For forms with **body/hand drawings**, saves a **PNG** of the drawings including what the patient marked on them.
-5. Shows a **summary**, including files it could not read and why.
+3. **Picks the few values the customer's list needs:** Name, Vorname, Geschlecht, Geburtsdatum, Tätigkeit, Untersuchungsdatum.
+4. **Enters them into the customer's Untersuchungsliste** (an existing `.xlsm` Excel file): a new person in a white row, further forms of the same person in the grey rows below it.
+5. Shows a **summary**, including forms it could not enter and why.
 
 The data flows like this:
 
 ```
- PDF files ──► FieldExtractor ──► ExtractedForm (fields + image areas)
+ PDF files ──► FieldExtractor ──► ExtractedForm (all fields)
                                         │
                                         ▼
                                   FormIdentifier ──► "G 20", "G 24", …
                                         │
                                         ▼
-                    BatchProcessor.Group ──► one FormGroup per form type
+                                  PatientRecord  ──► the list values of one form
+                                        │
+ Untersuchungsliste.xlsm ──► ListLayout (columns, white/grey rows, people already there)
                                         │
                                         ▼
-                    BatchProcessor.Run ──► ImageSnapshot (PNG per patient)
-                                       └─► ExcelWriter   (one .xlsx per group)
+                                  ListPlanner    ──► which form goes into which row
+                                        │
+                                        ▼
+                                  ListWriter     ──► backup, then the cells are written
 ```
+
+Version 1 wrote a new Excel file per form type and a PNG of the drawings. That version is kept as release `v0.1.0`; the PNG code (`ImageSnapshot`) is still in the library.
 
 Everything except the window lives in a separate library, `AnamneseExtractor.Core`, so it can be tested without clicking anything.
 
@@ -111,9 +117,10 @@ A **project** compiles into one file: a `.dll` (library) or an `.exe` (program).
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="forms.json" LogicalName="forms.json" />  <!-- file baked into the .dll -->
+    <InternalsVisibleTo Include="AnamneseExtractor.Tests" />            <!-- tests may use "internal" members -->
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="ClosedXML" Version="0.105.1" />          <!-- libraries from NuGet -->
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" /> <!-- libraries from NuGet -->
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PDFtoImage" Version="6.1.0" />
   </ItemGroup>
@@ -124,13 +131,14 @@ The app's `.csproj` has `<OutputType>WinExe</OutputType>` (a Windows program wit
 
 ### NuGet packages
 
-**NuGet** is .NET's package manager. `dotnet add package ClosedXML` downloads a library and adds the `<PackageReference>` line. The program uses:
+**NuGet** is .NET's package manager. `dotnet add package DocumentFormat.OpenXml` downloads a library and adds the `<PackageReference>` line. The program uses:
 
 | Package | What for | Licence |
 |---|---|---|
 | **PdfPig** (`UglyToad.PdfPig`) | Read PDFs: form fields, words, images, annotations | Apache 2.0 |
 | **PDFtoImage** | Render a PDF page to a bitmap, using Google's **PDFium** engine and **SkiaSharp** for images | MIT |
-| **ClosedXML** | Create `.xlsx` files | MIT |
+| **DocumentFormat.OpenXml** | Read and change single cells of an existing `.xlsm`, leaving everything else as it is | MIT |
+| **ClosedXML** | Read the filled list back in tests (test project only) | MIT |
 | **xUnit** | Tests (test project only) | Apache 2.0 |
 | **PDFsharp** 6.2.2 | Write filled test PDFs (test project only). Newer versions need a licence key. | MIT |
 
@@ -574,18 +582,14 @@ A consequence you'll notice in Excel: forms with two columns (e.g. Name | Erlern
 
 ---
 
-## File names and dates: `FileNaming`
+## Dates, names and the list values: `FileNaming`, `PatientRecord`
 
-Rules:
-
-- **Excel file:** `YYYYMMDD - Ergebnisse Anamnesebogen G XX`, with the *most recent* Untersuchungsdatum of the group (`GroupDate`), or today.
-- **PNG:** `YYYYMMDD - Ergebnisse Anamnesebogen G XX - Nachname, Vorname`, with that patient's date.
-- **Never overwrite:** `UniquePath` appends ` (01)`, ` (02)`, …
+`FileNaming` holds the small text helpers. The program needs one file name of its own: the **backup** of the list, `<Name> - Backup JJJJMMTT-HHMMSS.xlsm`. **It never overwrites a file:** `UniquePath` appends ` (01)`, ` (02)`, …
 
 ```csharp
 public static string UniquePath(string folder, string baseName, string extension, ISet<string>? reserved = null)
 {
-    bool Taken(string p) => File.Exists(p) || (reserved?.Contains(p) ?? false);
+    bool Taken(string p) => File.Exists(p) || Directory.Exists(p) || (reserved?.Contains(p) ?? false);
 
     string candidate = Path.Combine(folder, baseName + extension);
     for (int n = 1; Taken(candidate); n++)
@@ -602,7 +606,7 @@ public static string UniquePath(string folder, string baseName, string extension
 >
 > **`Path.Combine`** joins folder and file name with the right separator. Never glue paths with `+ "\\" +`.
 >
-> **Why `reserved`?** Two patients with the same name and date would get the same PNG name *within one run*, and the first file isn't written yet when the second name is chosen. `reserved` remembers names already handed out.
+> **Why `reserved`?** When several files are named in one run, the first isn't written yet when the second name is chosen. `reserved` remembers names already handed out. (Version 1 needed this for the PNGs; the backup uses it without `reserved`.)
 
 **Dates**: `TryParseDate` finds the first date-like text with a regular expression and parses it with German formats:
 
@@ -620,34 +624,90 @@ private static readonly Regex DatePattern = new(
 
 `Sanitize` replaces characters Windows forbids in file names (`\ / : * ? " < > |`) with `_`. That is how "O'Neill / Müller: Test?" becomes "O'Neill _ Müller_ Test_".
 
----
+### `PatientRecord`: the values of one form
 
-## Writing Excel: `ExcelWriter`
-
-ClosedXML makes Excel feel like objects:
+A form has 40–60 fields; the list needs six. `PatientRecord.From` reads them:
 
 ```csharp
-using var wb = new XLWorkbook();
-var ws = wb.Worksheets.Add(SheetName(sheetName));
-ws.Cell(1, 1).Value = "Datei";
-…
-ws.SheetView.Freeze(1, 1);                       // freeze row 1 and column A
-ws.Column(1).Width = ColumnWidth(…, 12, 45);     // capped width
-used.Style.Alignment.WrapText = true;
-used.Style.NumberFormat.Format = "@";            // "@" = text format
-wb.SaveAs(path);
+string Read(ListField field) =>
+    registry.ListFieldsFor(formId, field)              // e.g. ["Ausgeübte Tätigkeit", "Tätigkeit", …]
+        .Select(label => OneLine(form.GetValue(label)))
+        .FirstOrDefault(v => v.Length > 0) ?? string.Empty;
 ```
 
-Points worth noting:
+The forms don't agree on field names: G 20 says "Tätigkeit", G 24 "Ausgeübte Tätigkeit", "Arbeiten im Freien" "Ausgeübte Tätigkeit aktuell". `FormRegistry.ListFieldsFor` returns the candidates in order: first the extra names a form lists in `forms.json` (`listFields`), then the defaults. The first one with a value wins.
 
-- **Everything is written as text** (`"@"` format and string values). Otherwise Excel might turn `08.12.2026` into a date serial number or `120/80` into a fraction.
-- **Rows when files differ** (`MergeLabels`): rows follow the first file's order. A field only some files have is inserted right after the field that precedes it in that file, so related rows stay together. `LabelsNotInAllFiles` feeds the warning in the summary.
-- **Column widths** come from the longest line in the column, clamped with `Math.Clamp(value, min, max)`.
-- **Sheet names** may be at most 31 characters and must not contain `[ ] : * ? / \`.
+> **`enum`.** `ListField` (`Name`, `Vorname`, `Geschlecht`, …) is a fixed set of named values. A `switch` over an enum lets the compiler warn when a case is missing, which strings can't do.
+>
+> **`record` with `init` properties.** `PatientRecord` is created once and never changed: `{ get; init; }` allows setting a property only in the object initializer (`new PatientRecord { Name = … }`). Values that can't change can't be changed by mistake.
+
+`OneLine` cleans each value: line breaks become spaces, and characters Excel's file format cannot store (control characters pasted from Word, half emoji) are dropped. One such character would otherwise make the whole list impossible to save.
+
+---
+
+## Filling the Untersuchungsliste: `ListLayout`, `ListPlanner`, `ListWriter`
+
+The list is the customer's own Excel file, with VBA macros, a button, a logo and five more sheets. The program must change **only the cells it fills**. That decides the library: **ClosedXML** (used by version 1) loads the whole workbook into its own objects and writes a new file. Buttons and drawings it doesn't understand can be lost. **DocumentFormat.OpenXml** works one level lower, on the XML inside the file: parts the program doesn't touch are copied byte for byte.
+
+> **An `.xlsx`/`.xlsm` is a ZIP file** of XML "parts": `xl/workbook.xml` (sheet list, defined names), `xl/worksheets/sheet1.xml` (the cells), `xl/vbaProject.bin` (the macros), `xl/drawings/…` (buttons, logo), and more. Rename a copy to `.zip` and look inside.
+
+### `ListLayout`: reading the list
+
+Versions of the list differ in header and logo, so nothing is hard-coded to a cell address:
+
+1. **The sheet** "Untersuchungsliste" is found by name.
+2. **The header row** is the first of the top 60 rows that has "Name", "Vorname" and "durchgeführte Untersuchung". Each header is compared without spaces, hyphens and case, so "Untersuchungs-datum" matches "untersuchungsdatum". The result is a `Dictionary<ListColumn, string>` such as `Name → "A"`, `Untersuchung → "I"`.
+3. **The blocks:** a white row is a row whose Name cell is *not* a formula and that is followed by rows whose Name cell *is* a formula (`=A10`). Those are its grey rows.
+4. **People already in the list** are read from the white rows: a key of Name, Vorname and Geburtsdatum (`ListKeys.Person`), and the examinations already entered.
+5. **The dropdown entries** of the examination column come from the cell's data validation, e.g. `Untersuchungsart!$B$1:$B$13`. The range is then read from that sheet.
+
+```csharp
+var rows = sheetData.Elements<Row>().Where(r => r.RowIndex?.Value > headerRow).ToList();
+…
+if (FindCell(white, nameCol) is { CellFormula: not null }) continue;   // a grey row, not a white one
+```
+
+> **Property patterns.** `x is { CellFormula: not null }` means "x is not null and its `CellFormula` is not null". `is not WorksheetPart { Worksheet: { } worksheet }` checks the type, checks a property and names it, all in one expression.
+>
+> **Shared strings.** Excel stores most texts once, in `xl/sharedStrings.xml`, and a cell holds only the index (`<c t="s"><v>17</v></c>`). `CellText` looks the index up. The program itself writes **inline** strings (`t="inlineStr"`), so the shared table stays untouched.
+
+### `ListPlanner`: where does each form go?
+
+`ListPlanner.Plan` is a **pure function**: it gets the layout and the records and returns a `ListPlan` (placements, skipped forms, warnings) without opening any file. That makes the rules easy to test, and the window can show a preview before anything is written.
+
+The rules, in the order the code checks them:
+
+1. No name → skipped ("bitte von Hand eintragen").
+2. Same person, same examination, same date already in the list (or earlier in this batch) → skipped as "bereits eingetragen". A grey row read from the file has no date of its own (its date cell is a formula), so its `ListExam.DateKey` is `null` and matches any date. Without that, running a batch twice entered such a form again. The test `A_grey_row_with_a_different_date_is_not_entered_again_on_a_second_run` keeps it fixed.
+3. The person has a block with a free grey row → that grey row, examination only.
+4. Otherwise the first free white row → all values.
+5. No free white row → skipped as "Liste voll".
+
+The planner works on **copies** of the blocks (`Clone()`), so planning never changes the layout it was given.
+
+### `ListWriter`: writing safely
+
+```csharp
+File.Copy(list, backup);                        // 1. backup
+File.Copy(list, temp);                          // 2. work on a copy
+using (var doc = SpreadsheetDocument.Open(temp, isEditable: true))
+{
+    Apply(doc, plan);                           // 3. set the planned cells
+}
+File.Move(temp, list, overwrite: true);         // 4. replace the original in one step
+```
+
+If anything fails in step 3, the original is still untouched. `Apply` keeps each cell's **style** (the white/grey colour and the date format), writes dates as **serial numbers** (`DateTime.ToOADate()`: days since 30.12.1899) so that Excel shows them as dates, and never writes into a formula cell. Finally it sets `fullCalcOnLoad` so that Excel recalculates the grey rows' formulas when the list is opened.
+
+`EnsureNotLocked` opens the list with `FileShare.None` first: Excel keeps an open file locked, so this fails exactly when the user still has the list open, and the program says so instead of failing halfway.
+
+> **`using (…) { … }` with a block** disposes the document at the closing brace, which is where the SDK saves the changes. It has to be closed *before* `File.Move`, which is why the block form is used here instead of `using var`.
 
 ---
 
 ## The picture of the drawings: `ImageSnapshot`
+
+*Version 2 doesn't save the picture (not decided yet), but the code is kept and tested, so it can be switched back on in `BatchProcessor.Run`.*
 
 ```csharp
 var options = new RenderOptions(Dpi: 200, WithAnnotations: true, WithFormFill: true, BackgroundColor: SKColors.White);
@@ -684,39 +744,20 @@ If the images are on several pages, `Stack` draws the crops below each other int
 | Method | When | Does |
 |---|---|---|
 | `Analyze(path)` | when a file is added | `FieldExtractor.Extract` + `FormIdentifier.Identify`. Never throws. |
-| `Group(items)` | after each change of the list | groups readable files by `GroupKey` and computes the default name |
-| `Run(groups, names, folder, failed, progress)` | on "Auswerten" | per group: PNGs, then the Excel file; collects problems and warnings |
+| `Prepare(items, listPath)` | on "Eintragen", before asking | reads the list and plans every form; changes nothing. The window shows the counts and asks. |
+| `Run(items, listPath)` | after the user confirms | plans again (the list may have changed meanwhile) and writes; returns a `RunResult` |
 
 ```csharp
-public sealed class BatchProcessor(FormRegistry registry, Func<DateOnly>? today = null)
+public sealed class BatchProcessor(FormRegistry registry, Func<DateTime>? now = null)
 {
-    private readonly Func<DateOnly> today = today ?? (() => DateOnly.FromDateTime(DateTime.Now));
+    private readonly Func<DateTime> now = now ?? (() => DateTime.Now);
 ```
 
-> **`Func<DateOnly>`** is the type "a function with no parameters returning a `DateOnly`". The app passes nothing, so the real date is used. Tests pass `() => new DateOnly(2026, 12, 22)` and get predictable file names. This technique is called **dependency injection**: hand the class what it depends on instead of letting it fetch it itself.
+> **`Func<DateTime>`** is the type "a function with no parameters returning a `DateTime`". The app passes nothing, so the real time is used. Tests pass `() => new DateTime(2026, 12, 23, 10, 30, 0)` and get a predictable backup name. This technique is called **dependency injection**: hand the class what it depends on instead of letting it fetch it itself.
 
-`Group` is one LINQ chain:
-
-```csharp
-return items
-    .Where(i => i.Form.Succeeded && i.Identification is not null)
-    .GroupBy(i => i.Identification!.GroupKey)
-    .Select(g => { … return new FormGroup { Key = g.Key, FormId = formId, Items = list, DefaultName = name }; })
-    .ToList();
-```
-
-`Run` reports progress through `IProgress<ProcessingProgress>`:
-
-```csharp
-progress?.Report(new ProcessingProgress(done, total, item.FileName));
-```
-
-The core doesn't know about progress bars; it just reports numbers. The window decides how to show them (chapter 13.4).
-
-**Error handling in `Run`:**
-- A PNG that fails: the patient's data still goes into Excel, and the summary notes the missing picture.
-- An Excel file that fails (e.g. folder not writable): all files of that group are reported.
-- Wrong input (no folder, unknown form without a name) throws `InvalidOperationException`. The UI prevents these anyway, so reaching them means a bug, and failing loudly is right.
+**Error handling:**
+- A file that can't be read, or a form that can't be entered (no name, already entered, list full), is listed in `RunResult.Problems` with its reason. The rest is entered.
+- A problem with the **list itself** (not chosen, missing, open in Excel, not a list, can't be saved) throws a `ListException`. Its message is a fixed German text, so the window may show it as is. Any other exception gets a generic message, because its text could be technical or quote file contents.
 
 ---
 
@@ -799,38 +840,37 @@ private async Task AnalyzeAsync(string path)
 >
 > **Progress across threads.** `new Progress<ProcessingProgress>(p => { progressBar.Value = …; })` captures the UI thread when it is created. `Report(...)` from the background thread is *posted back* to the UI thread. That's why `BatchProcessor` can report progress without knowing about WinForms.
 
-While a file is being read, its entry in `files` is `(path, null)` and the list shows "wird gelesen …". "Auswerten" stays disabled until all are read.
+While a file is being read, its entry in `files` is `(path, null)` and the list shows "wird gelesen …". "Eintragen" stays disabled until all are read.
 
 ###  State and refresh
 
 The window keeps a few pieces of state:
 
 ```csharp
-private readonly List<(string Path, BatchItem? Item)> files = [];   // the list, in order
-private readonly Dictionary<string, string> typedNames = [];        // names the user changed, per group
-private List<FormGroup> groups = [];
+private readonly List<(string Path, BatchItem? Item)> files = [];   // the PDFs, in order
 private bool running;
 ```
 
-After any change, `RefreshAll()` rebuilds the list, the groups, the name boxes and the button states from that state. It's simpler and less error-prone than updating each control separately.
+The chosen list lives in the text box `listBox`. After any change, `RefreshAll()` rebuilds the file list and the button states from that state. It's simpler and less error-prone than updating each control separately.
 
-**Remembering typed names:** when the user edits a suggested name, the text goes into `typedNames[group.Key]`. When the groups are rebuilt, for example because another file was added, a typed name wins over the default.
+An Excel file (`.xlsm`/`.xlsx`) dropped anywhere on the window is taken as the list, not as a form: `AddPaths` checks the extension first.
 
-**`UpdateButtons`** enables "Auswerten" only when there are files, none still being read, and every group has a name. Unknown forms start with an empty name, so the button stays disabled until the user types one, and the yellow box shows where.
+**`UpdateButtons`** enables "Eintragen" only when a list is chosen, there are files, and none is still being read.
 
 ###  The run and the dialogs
 
 `RunAsync`:
-1. Validates: folder given, folder exists, files present, names present. Problems show a `MessageBox`.
-2. If several form types: asks with a `TaskDialog`, which allows custom buttons "Fortfahren" and "Abbrechen". (A plain `MessageBox` only has Yes/No/OK.)
-3. Disables the UI (`running = true`), runs `processor.Run` with `Task.Run`, and shows `SummaryForm`.
-4. `finally` re-enables the UI, even after an error.
+1. Disables the UI (`running = true`) and calls `processor.Prepare` with `Task.Run`: the list is read and every form planned, nothing is written.
+2. Shows the plan with a `TaskDialog` ("3 Bögen werden eingetragen: 2 in weißen Zeilen, 1 in grauen Zeilen …") with the custom buttons "Eintragen" and "Abbrechen". (A plain `MessageBox` only has Yes/No/OK.)
+3. On "Eintragen", runs `processor.Run` with `Task.Run` and shows `SummaryForm`.
+4. A `ListException` (list open in Excel, not a list, …) shows its German message in a `MessageBox`.
+5. `finally` re-enables the UI, even after an error.
 
 > **A bug we hit:** the first version did `var cancel = TaskDialogButton.Cancel; cancel.Text = "Abbrechen";`. The built-in buttons' text can't be changed, which throws `InvalidOperationException`. The fix: `new TaskDialogButton("Abbrechen")`. Read the docs of UI classes carefully; some objects are shared or "standard".
 
 ###  Settings: `AppSettings`
 
-The last target folder is stored as JSON in `%APPDATA%\AnamneseExtractor\settings.json`. Every error is swallowed on purpose: failing to remember a folder is no reason to bother the user. That's one of the few places where an empty `catch` is right, and the comment says why.
+The last list is stored as JSON in `%APPDATA%\AnamneseExtractor\settings.json`. Every error is swallowed on purpose: failing to remember a file is no reason to bother the user. That's one of the few places where an empty `catch` is right, and the comment says why.
 
 ---
 
@@ -842,9 +882,8 @@ Tests are code that checks code. Run them with `dotnet test`. The project uses *
 public class NamingTests
 {
     [Fact]
-    public void Default_name_follows_the_convention() =>
-        Assert.Equal("20261215 - Ergebnisse Anamnesebogen G 20",
-                     FileNaming.DefaultExcelBaseName("G 20", new DateOnly(2026, 12, 15)));
+    public void Sanitizes_illegal_characters() =>
+        Assert.Equal("a_b_c", FileNaming.Sanitize("a/b:c"));
 
     [Theory]
     [InlineData("15.12.2026", 2026, 12, 15)]
@@ -861,13 +900,16 @@ public class NamingTests
 >
 > **Test names** describe behaviour (`Never_overwrites_and_numbers_with_two_digits`). When one fails, the name tells you what broke.
 
-The test project has five groups of tests:
+The test project has these groups of tests:
 
 | File | What it checks |
 |---|---|
-| `ExtractionTests`, `NamingTests`, `BatchTests` | The basic behaviour: reading fields, file names and dates, a whole run. |
-| `FixtureTests` + `Fixtures/fixtures.json` | 16 realistic made-up patients, with messy spacing, missing names, unusual dates, Turkish/Polish/Cyrillic/Arabic text, emoji and renamed files. Each case in the JSON file lists the values to fill in and the expected results. To add a case, add an entry to the JSON file; there's no new code to write. |
-| `FailureModeTests` | What goes wrong: damaged, locked or password-protected files; folders that disappear; names Windows refuses, such as `CON`; values too long for an Excel cell. It also checks that no error message ever contains patient data. |
+| `ExtractionTests`, `NamingTests`, `BatchTests` | The basic behaviour: reading fields, dates and file names, the list values of a form, the picture of the drawings. |
+| `ListTests` | Filling the Untersuchungsliste: the layout of the real list and of other versions, every placement rule (white/grey rows, already entered, list full, G 35, unknown forms), dates and m/w/d, the backup, a list open in Excel, and that **nothing outside the filled cells changes** (every part of the file is compared before and after). |
+| `FixtureTests` + `Fixtures/fixtures.json` | 16 realistic made-up patients, with messy spacing, missing names, unusual dates, Turkish/Polish/Cyrillic/Arabic text, emoji and renamed files, each entered into a copy of the list. Each case in the JSON file lists the values to fill in and the expected results. To add a case, add an entry to the JSON file; there's no new code to write. |
+| `FailureModeTests` | What goes wrong: damaged, locked or password-protected files; names Windows refuses, such as `CON`; a read-only list. It also checks that no error message ever contains patient data. |
+
+`ListTestHelpers.CreateList` builds small synthetic lists (header elsewhere, columns in another order, only one block) for the cases the real template can't show. The real template is `Templates/Untersuchungsliste_Vorlage.xlsm`.
 
 ### Filled PDFs for tests: `TestFiles` and `FormFiller`
 
@@ -885,11 +927,11 @@ TestFiles.Fill(TestFiles.G20, path, f => f
 >
 > **`Action<FormFiller>`.** `Fill`'s last parameter is "a function that takes a `FormFiller` and returns nothing". The lambda `f => f.Text(…)…` is that function.
 
-The most valuable test is `BatchTests.Mixed_batch_writes_one_workbook_per_form_and_a_png_for_drawings`. It runs the whole pipeline on three filled files and checks:
-- the Excel file names,
-- cell contents,
-- column widths,
-- that the PNG contains the red marking, by counting red pixels.
+The most valuable test is `ListTests.Everything_outside_the_filled_cells_stays_exactly_as_it_was`. It fills a copy of the real list and then compares:
+- every part of the file except the sheet and `workbook.xml`, byte for byte (macros, buttons, logo, other sheets, styles),
+- every cell of the sheet that wasn't planned,
+- the sheet outside its cells (columns, dropdowns, page setup), as XML,
+- `workbook.xml`, which may differ only in the "recalculate on open" flag.
 
 ### Manual test files
 
@@ -934,14 +976,14 @@ PDFium and SkiaSharp are **native** libraries (C/C++), not .NET. The last settin
 
 Ordered from easy to harder. Run `dotnet test` after each one.
 
-1. **Wording.** Change the text of `ErrorMessages.NoTargetFolder`. Where else does the text appear? (Search for `NoTargetFolder`.)
-2. **Wider columns.** Change `MaxDataColumnWidth` to 35. Which test checks it, and does it still pass?
-3. **A new test.** Add an `[InlineData]` to `Parses_german_dates` for `"31-12-2026"`. Does it pass? Why? Look at `DmyFormats`.
-4. **Window title.** Show the number of files in the title: "Anamnese-Auswertung – 3 Dateien". Hint: `RefreshAll` runs after every change.
-5. **New Excel row.** Add a row "Formular" under "Datei" showing the form ID. Where does `ExcelWriter` get its data, and what must you pass in?
-6. **Register a form.** Suppose there's a new "G 41" form. Add it to `forms.json` with filename pattern and signature fields, put a blank form in `samples/blank/`, and extend the `[Theory]` in `ExtractionTests`.
-7. **CSV export.** Add an option to also write a `.csv` file. Where should the code go, Core or app? Why?
-8. **Patients as rows.** (Roadmap item.) Add a setting to transpose the table. Think about what happens to the column-width rules.
+1. **Wording.** Change the text of `ErrorMessages.ListLocked`. Where else does the text appear? (Search for `ListLocked`.)
+2. **A new test.** Add an `[InlineData]` to `Parses_german_dates` for `"31-12-2026"`. Does it pass? Why? Look at `DmyFormats`.
+3. **Window title.** Show the number of files in the title: "Anamnese-Auswertung – 3 Dateien". Hint: `RefreshAll` runs after every change.
+4. **Another spelling.** Some forms might write "weibl." for Geschlecht. Make it become "w". Which method, and which test do you extend?
+5. **Register a form.** Suppose there's a new "G 41" form. Add it to `forms.json` with `listMatch`, filename pattern and signature fields, put a blank form in `samples/blank/`, and extend the `[Theory]` in `ExtractionTests`.
+6. **Fill column H.** The list also has "Untersuchungsart" (Pflicht-, Angebots-, Wunsch-, Eignungsuntersuchung). Where would the value come from, and which classes change? Write the plan before the code.
+7. **The PNG again.** Switch the picture of the drawings back on: save it next to the list, one per form with drawings. Which existing helpers do you reuse?
+8. **Hard: a second list format.** A customer's list has only *two* grey rows per person. Does the program cope without changes? Prove it with `ListTestHelpers.CreateList(…, greyRows: 2)`.
 9. **Hard: label-reading quality.** Write a test for G 24 where the left-column groups end in `_ja` and contain both Ja and Nein. Which labels come out? Read `OptionLabels` and explain why.
 
 ---
@@ -964,6 +1006,11 @@ Ordered from easy to harder. Run `dotnet test` after each one.
 | **Nullable reference types** | Compiler checks distinguishing `string` (never null) from `string?` (may be null). |
 | **`async`/`await`** | Writing non-blocking code that reads like sequential code. |
 | **UI thread** | The one thread allowed to touch WinForms controls. |
-| **Dependency injection** | Passing a class what it needs (e.g. a "today" function) instead of letting it fetch it. |
+| **Dependency injection** | Passing a class what it needs (e.g. a "now" function) instead of letting it fetch it. |
+| **Open XML** | The format inside `.xlsx`/`.xlsm`/`.docx`: a ZIP of XML parts. |
+| **Shared string / inline string** | Two ways a cell stores text: an index into the workbook's string table, or the text in the cell itself. |
+| **Serial date** | How Excel stores a date: days since 30.12.1899 (`DateTime.ToOADate()`), shown as a date by the cell's format. |
+| **Data validation (dropdown)** | An Excel rule on a cell, e.g. "choose from this list". The program reads it to know the allowed examinations. |
+| **Pure function** | A function that only computes from its inputs and changes nothing else (`ListPlanner.Plan`). Easy to test. |
 | **Self-contained single-file** | A published `.exe` that includes the .NET runtime and all libraries. |
 | **CI** | Continuous Integration: building and testing automatically on every change. |

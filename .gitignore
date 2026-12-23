@@ -16,3 +16,6 @@ TestResults/
 *.png
 !docs/**/*.png
 !documentation/**/*.png
+
+# Office lock files (contain the name of whoever opened the file)
+~$*
