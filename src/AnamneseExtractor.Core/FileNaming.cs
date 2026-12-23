@@ -8,8 +8,16 @@ public static class FileNaming
     private const int MaxBaseNameLength = 150;
 
     private static readonly Regex DatePattern = new(
-        @"(?<dmy>\d{1,2}[./-]\d{1,2}[./-]\d{2,4})|(?<iso>\d{4}-\d{1,2}-\d{1,2})|(?<compact>(?<!\d)\d{8}(?!\d))",
+        // Whole tokens only: "2024/04/03" must not be read as "24/04/03".
+        @"(?<dmy>(?<!\d)\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?!\d))|(?<iso>(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d))|(?<compact>(?<!\d)\d{8}(?!\d))",
         RegexOptions.Compiled);
+
+    /// <summary>Windows device names; "NUL.xlsx" opens the null device and the data is gone.</summary>
+    private static readonly HashSet<string> ReservedDeviceNames = new(
+        ["CON", "PRN", "AUX", "NUL",
+         .. Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" }),
+         "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³"],
+        StringComparer.OrdinalIgnoreCase);
 
     private static readonly string[] DmyFormats =
         ["d.M.yyyy", "d.M.yy", "d/M/yyyy", "d/M/yy", "d-M-yyyy", "d-M-yy"];
@@ -92,11 +100,24 @@ public static class FileNaming
     public static string Sanitize(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        var chars = name.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
-        string s = Regex.Replace(new string(chars), @"\s+", " ").Trim().TrimEnd('.', ' ');
+
+        // Whitespace first, so tabs and line breaks become a space rather than "_".
+        string s = Regex.Replace(name, @"\s+", " ");
+        s = new string(s.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray());
+        s = s.Trim().TrimEnd('.', ' ');
+
+        int dot = s.IndexOf('.');
+        string stem = (dot < 0 ? s : s[..dot]).Trim();
+        if (ReservedDeviceNames.Contains(stem))
+        {
+            s = stem + "_" + (dot < 0 ? string.Empty : s[dot..]);
+        }
+
         if (s.Length > MaxBaseNameLength)
         {
-            s = s[..MaxBaseNameLength].TrimEnd('.', ' ');
+            // Don't leave half of a character that needs two UTF-16 units (e.g. an emoji).
+            int cut = char.IsHighSurrogate(s[MaxBaseNameLength - 1]) ? MaxBaseNameLength - 1 : MaxBaseNameLength;
+            s = s[..cut].TrimEnd('.', ' ');
         }
 
         return s.Length == 0 ? "Ergebnisse" : s;
@@ -105,7 +126,7 @@ public static class FileNaming
     /// <summary>Returns a path that doesn't exist yet: "name.ext", else "name (01).ext", "name (02).ext", …</summary>
     public static string UniquePath(string folder, string baseName, string extension, ISet<string>? reserved = null)
     {
-        bool Taken(string p) => File.Exists(p) || (reserved?.Contains(p) ?? false);
+        bool Taken(string p) => File.Exists(p) || Directory.Exists(p) || (reserved?.Contains(p) ?? false);
 
         string candidate = Path.Combine(folder, baseName + extension);
         for (int n = 1; Taken(candidate); n++)

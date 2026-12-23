@@ -52,18 +52,16 @@ public sealed class BatchProcessor(FormRegistry registry, Func<DateOnly>? today 
     /// <summary>Reads and identifies one file. Never throws: problems are recorded on the item.</summary>
     public BatchItem Analyze(string path)
     {
-        ExtractedForm form;
         try
         {
-            form = FieldExtractor.Extract(path);
+            var form = FieldExtractor.Extract(path);
+            var id = form.Succeeded ? identifier.Identify(path, form.Fields.Select(f => f.Label)) : null;
+            return new BatchItem(form, id);
         }
         catch (Exception)
         {
-            form = new ExtractedForm { FilePath = path, Error = ExtractionErrorKind.Unexpected };
+            return new BatchItem(new ExtractedForm { FilePath = path, Error = ExtractionErrorKind.Unexpected }, null);
         }
-
-        var id = form.Succeeded ? identifier.Identify(path, form.Fields.Select(f => f.Label)) : null;
-        return new BatchItem(form, id);
     }
 
     /// <summary>Groups readable files by form, in the order they were added.</summary>
@@ -107,6 +105,12 @@ public sealed class BatchProcessor(FormRegistry registry, Func<DateOnly>? today 
             throw new InvalidOperationException(ErrorMessages.TargetFolderMissing);
         }
 
+        // Check every name before writing anything, so a retry doesn't write the known groups a second time as " (01)".
+        if (groups.Any(g => !g.IsKnown && string.IsNullOrWhiteSpace(names.GetValueOrDefault(g.Key))))
+        {
+            throw new InvalidOperationException(ErrorMessages.NameMissing);
+        }
+
         var result = new RunResult();
         foreach (var failed in failedItems)
         {
@@ -121,11 +125,6 @@ public sealed class BatchProcessor(FormRegistry registry, Func<DateOnly>? today 
         {
             cancellation.ThrowIfCancellationRequested();
             string? chosen = names.GetValueOrDefault(group.Key);
-            if (string.IsNullOrWhiteSpace(chosen) && !group.IsKnown)
-            {
-                throw new InvalidOperationException(ErrorMessages.NameMissing);
-            }
-
             string excelBase = FileNaming.Sanitize(string.IsNullOrWhiteSpace(chosen) ? group.DefaultName : chosen);
 
             var forms = group.Items.Select(i => i.Form).ToList();
@@ -166,9 +165,10 @@ public sealed class BatchProcessor(FormRegistry registry, Func<DateOnly>? today 
             string excelPath = FileNaming.UniquePath(targetFolder, excelBase, ".xlsx", reserved);
             try
             {
-                ExcelWriter.Write(excelPath, group.FormId ?? excelBase, forms, imageNames);
+                var truncated = ExcelWriter.Write(excelPath, group.FormId ?? excelBase, forms, imageNames);
                 result.WrittenFiles.Add(excelPath);
                 result.ProcessedCount += forms.Count;
+                result.Warnings.AddRange(truncated.Select(ErrorMessages.ValueTruncated));
             }
             catch (Exception)
             {

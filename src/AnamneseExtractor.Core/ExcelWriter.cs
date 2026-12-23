@@ -42,9 +42,14 @@ public static class ExcelWriter
         return all.Where(l => forms.Any(f => f.GetValue(l) is null)).ToList();
     }
 
+    /// <summary>Excel's limit for the text in one cell.</summary>
+    public const int MaxCellLength = 32767;
+
     /// <param name="imageNames">PNG file name per source file, for forms that have drawings.</param>
-    public static void Write(string path, string sheetName, IReadOnlyList<ExtractedForm> forms, IReadOnlyDictionary<ExtractedForm, string>? imageNames = null)
+    /// <returns>Names of the source files with a value too long for an Excel cell; those values were shortened.</returns>
+    public static IReadOnlyList<string> Write(string path, string sheetName, IReadOnlyList<ExtractedForm> forms, IReadOnlyDictionary<ExtractedForm, string>? imageNames = null)
     {
+        var truncated = new List<string>();
         using var wb = new XLWorkbook();
         var ws = wb.Worksheets.Add(SheetName(sheetName));
 
@@ -76,11 +81,17 @@ public static class ExcelWriter
         foreach (var label in labels)
         {
             row++;
-            ws.Cell(row, 1).Value = label;
+            ws.Cell(row, 1).Value = FitCell(label);
             for (int c = 0; c < forms.Count; c++)
             {
                 // Always text: keeps entries like "08.12.2026" or "120/80" exactly as typed.
-                ws.Cell(row, c + 2).Value = forms[c].GetValue(label) ?? string.Empty;
+                string value = forms[c].GetValue(label) ?? string.Empty;
+                if (value.Length > MaxCellLength && !truncated.Contains(forms[c].FileName))
+                {
+                    truncated.Add(forms[c].FileName);
+                }
+
+                ws.Cell(row, c + 2).Value = FitCell(value);
             }
         }
 
@@ -99,6 +110,19 @@ public static class ExcelWriter
         }
 
         wb.SaveAs(path);
+        return truncated;
+    }
+
+    /// <summary>Cuts text to what one cell holds, without splitting a character that needs two UTF-16 units.</summary>
+    private static string FitCell(string text)
+    {
+        if (text.Length <= MaxCellLength)
+        {
+            return text;
+        }
+
+        int cut = char.IsHighSurrogate(text[MaxCellLength - 1]) ? MaxCellLength - 1 : MaxCellLength;
+        return text[..cut];
     }
 
     private static double ColumnWidth(IEnumerable<string> texts, double min, double max)
@@ -109,14 +133,23 @@ public static class ExcelWriter
 
     private static string SheetName(string name)
     {
+        const int MaxLength = 31;
         var invalid = new[] { '[', ']', ':', '*', '?', '/', '\\' };
-        string s = new(name.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray());
-        s = s.Trim('\'').Trim();
-        if (s.Length > 31)
+        string s = new(name.Select(ch => invalid.Contains(ch) || char.IsControl(ch) ? '_' : ch).ToArray());
+        s = s.Trim('\'', ' ');
+
+        // Cut first (without splitting an emoji), then trim again: the cut may end on an apostrophe or blank.
+        if (s.Length > MaxLength)
         {
-            s = s[..31];
+            s = s[..(char.IsHighSurrogate(s[MaxLength - 1]) ? MaxLength - 1 : MaxLength)].Trim('\'', ' ');
         }
 
-        return s.Length == 0 ? "Ergebnisse" : s;
+        if (s.Length == 0)
+        {
+            return "Ergebnisse";
+        }
+
+        // "History" is reserved by Excel.
+        return s.Equals("History", StringComparison.OrdinalIgnoreCase) ? s + "_" : s;
     }
 }

@@ -33,4 +33,18 @@ public static class ErrorMessages
 
     public static string ExcelFailed(string excelName) =>
         $"Die Excel-Datei „{excelName}“ konnte nicht gespeichert werden. Ist der Zielordner beschreibbar?";
+
+    public static string ValueTruncated(string fileName) =>
+        $"{fileName}: Ein Eintrag ist länger, als eine Excel-Zelle fassen kann, und wurde gekürzt übernommen. " +
+        "Bitte den vollständigen Text in der PDF-Datei nachlesen.";
+
+    /// <summary>Shown when the run stops for a reason that is not one of the documented input problems.</summary>
+    public const string RunFailed = "Bei der Auswertung ist ein unerwarteter Fehler aufgetreten. Bitte die Auswertung erneut starten.";
+
+    /// <summary>
+    /// True for the documented input problems <see cref="BatchProcessor.Run"/> stops with (target folder, file names).
+    /// Only these messages are fixed German texts that may be shown as is; any other exception text may be technical.
+    /// </summary>
+    public static bool IsInputError(Exception ex) =>
+        ex is InvalidOperationException && ex.Message is NoTargetFolder or TargetFolderMissing or NameMissing;
 }

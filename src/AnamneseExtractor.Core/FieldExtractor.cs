@@ -17,6 +17,7 @@ public static class FieldExtractor
     private const double MinImageSide = 30;
     private const double ImageMargin = 10;
     private const double LineTolerance = 4;
+    private const int MaxFieldDepth = 64;
 
     private static readonly Regex GenericOnState = new(
         @"^(\d+|yes|on|off|auswahl\s*\d+|choice\s*\d+|option\s*\d+|optionsfeld\s*\d+|markierfeld\s*\d+)$",
@@ -36,6 +37,11 @@ public static class FieldExtractor
         catch (UnauthorizedAccessException)
         {
             return Failed(filePath, ExtractionErrorKind.Locked);
+        }
+        catch (Exception)
+        {
+            // Empty or invalid path ("", "a\0b.pdf", …): report it, never throw.
+            return Failed(filePath, ExtractionErrorKind.Unexpected);
         }
 
         if (!LooksLikePdf(bytes))
@@ -96,7 +102,7 @@ public static class FieldExtractor
     private static bool LooksLikePdf(byte[] bytes)
     {
         // The header may be preceded by a few junk bytes; readers accept it within the first 1 KB.
-        int n = Math.Min(bytes.Length, 1024) - 4;
+        int n = Math.Min(bytes.Length, 1024) - 3;
         for (int i = 0; i < n; i++)
         {
             if (bytes[i] == '%' && bytes[i + 1] == 'P' && bytes[i + 2] == 'D' && bytes[i + 3] == 'F')
@@ -110,8 +116,14 @@ public static class FieldExtractor
 
     // ---------------------------------------------------------------- fields
 
-    private static void Walk(AcroFieldBase field, string? parentName, Context ctx, List<FieldValue> output)
+    private static void Walk(AcroFieldBase field, string? parentName, Context ctx, List<FieldValue> output, int depth = 0)
     {
+        // A crafted file can nest fields endlessly (or in a cycle); real forms are a few levels deep.
+        if (depth > MaxFieldDepth)
+        {
+            return;
+        }
+
         // Parts are not trimmed: "Hauterkrankungen i" + "d" + " Familie?" must give "Hauterkrankungen i.d. Familie?".
         string part = PdfNameDecoder.Decode(field.Information.PartialName);
         string name = string.IsNullOrEmpty(parentName) ? part : string.IsNullOrEmpty(part) ? parentName : $"{parentName}.{part}";
@@ -148,7 +160,7 @@ public static class FieldExtractor
             case AcroNonTerminalField group:
                 foreach (var child in group.Children)
                 {
-                    Walk(child, name, ctx, output);
+                    Walk(child, name, ctx, output, depth + 1);
                 }
 
                 break;
@@ -315,22 +327,35 @@ public static class FieldExtractor
         return result;
     }
 
+    /// <summary>
+    /// Repeated labels get " (2)", " (3)", …; a suffixed label never takes the name of another field
+    /// (e.g. a real field "Name (2)"), because Excel rows are looked up by label.
+    /// </summary>
     private static List<FieldValue> MakeLabelsUnique(List<FieldValue> fields)
     {
-        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var original = new HashSet<string>(fields.Select(f => f.Label), StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nextSuffix = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var result = new List<FieldValue>(fields.Count);
         foreach (var f in fields)
         {
-            if (seen.TryGetValue(f.Label, out int n))
+            if (used.Add(f.Label))
             {
-                seen[f.Label] = n + 1;
-                result.Add(f with { Label = $"{f.Label} ({n + 1})" });
-            }
-            else
-            {
-                seen[f.Label] = 1;
                 result.Add(f);
+                continue;
             }
+
+            int n = nextSuffix.GetValueOrDefault(f.Label, 2);
+            string label;
+            do
+            {
+                label = $"{f.Label} ({n++})";
+            }
+            while (used.Contains(label) || original.Contains(label));
+
+            nextSuffix[f.Label] = n;
+            used.Add(label);
+            result.Add(f with { Label = label });
         }
 
         return result;

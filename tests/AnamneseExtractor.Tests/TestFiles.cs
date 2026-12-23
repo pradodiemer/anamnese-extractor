@@ -38,9 +38,33 @@ public static class TestFiles
         return target;
     }
 
+    /// <summary>
+    /// Walks up from the output folder; if the build output lives elsewhere (e.g. --artifacts-path), falls back to
+    /// ANAMNESE_SAMPLES_DIR and then to the repository this source file was compiled from.
+    /// </summary>
     private static string FindBlankFolder()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        if (FindUpwards(AppContext.BaseDirectory) is { } fromOutput)
+        {
+            return fromOutput;
+        }
+
+        if (Environment.GetEnvironmentVariable("ANAMNESE_SAMPLES_DIR") is { Length: > 0 } env && Directory.Exists(env))
+        {
+            return env;
+        }
+
+        if (FindUpwards(SourceDirectory()) is { } fromSource)
+        {
+            return fromSource;
+        }
+
+        throw new DirectoryNotFoundException("samples/blank nicht gefunden.");
+    }
+
+    private static string? FindUpwards(string? start)
+    {
+        var dir = string.IsNullOrEmpty(start) ? null : new DirectoryInfo(start);
         while (dir is not null)
         {
             string candidate = Path.Combine(dir.FullName, "samples", "blank");
@@ -52,8 +76,11 @@ public static class TestFiles
             dir = dir.Parent;
         }
 
-        throw new DirectoryNotFoundException("samples/blank nicht gefunden.");
+        return null;
     }
+
+    private static string? SourceDirectory([System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "") =>
+        Path.GetDirectoryName(sourceFile);
 }
 
 public sealed class FormFiller

@@ -223,9 +223,21 @@ internal sealed class MainForm : Form
         foreach (var p in paths)
         {
             // A dropped folder adds the PDFs directly inside it.
-            var candidates = Directory.Exists(p)
-                ? Directory.EnumerateFiles(p, "*.pdf").Order(StringComparer.CurrentCultureIgnoreCase)
-                : File.Exists(p) ? [p] : Enumerable.Empty<string>();
+            List<string> candidates;
+            try
+            {
+                candidates = Directory.Exists(p)
+                    ? Directory.EnumerateFiles(p, "*.pdf").Order(StringComparer.CurrentCultureIgnoreCase).ToList()
+                    : File.Exists(p) ? [p] : [];
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // No permission, drive disconnected, …: skip this folder, keep the others.
+                Error($"Der Ordner „{Path.GetFileName(Path.TrimEndingDirectorySeparator(p))}“ konnte nicht gelesen werden " +
+                      "(fehlende Berechtigung oder Laufwerk nicht erreichbar). Die übrigen Dateien werden übernommen.");
+                continue;
+            }
+
             foreach (var file in candidates)
             {
                 if (!files.Any(f => string.Equals(f.Path, file, StringComparison.OrdinalIgnoreCase)))
@@ -245,7 +257,17 @@ internal sealed class MainForm : Form
 
     private async Task AnalyzeAsync(string path)
     {
-        var item = await Task.Run(() => processor.Analyze(path));
+        BatchItem item;
+        try
+        {
+            item = await Task.Run(() => processor.Analyze(path));
+        }
+        catch (Exception)
+        {
+            // Analyze reports problems on the item; this is only a safety net so the row can't stay at "wird gelesen …".
+            item = new BatchItem(new ExtractedForm { FilePath = path, Error = ExtractionErrorKind.Unexpected }, null);
+        }
+
         int index = files.FindIndex(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0)
         {
@@ -496,7 +518,8 @@ internal sealed class MainForm : Form
         }
         catch (InvalidOperationException ex)
         {
-            Error(ex.Message);
+            // Only the documented German texts are shown; other messages may be technical or quote file contents.
+            Error(ErrorMessages.IsInputError(ex) ? ex.Message : ErrorMessages.RunFailed);
         }
         finally
         {

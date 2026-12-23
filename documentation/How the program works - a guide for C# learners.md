@@ -861,6 +861,14 @@ public class NamingTests
 >
 > **Test names** describe behaviour (`Never_overwrites_and_numbers_with_two_digits`). When one fails, the name tells you what broke.
 
+The test project has five groups of tests:
+
+| File | What it checks |
+|---|---|
+| `ExtractionTests`, `NamingTests`, `BatchTests` | The basic behaviour: reading fields, file names and dates, a whole run. |
+| `FixtureTests` + `Fixtures/fixtures.json` | 16 realistic made-up patients, with messy spacing, missing names, unusual dates, Turkish/Polish/Cyrillic/Arabic text, emoji and renamed files. Each case in the JSON file lists the values to fill in and the expected results. To add a case, add an entry to the JSON file; there's no new code to write. |
+| `FailureModeTests` | What goes wrong: damaged, locked or password-protected files; folders that disappear; names Windows refuses, such as `CON`; values too long for an Excel cell. It also checks that no error message ever contains patient data. |
+
 ### Filled PDFs for tests: `TestFiles` and `FormFiller`
 
 Tests need *filled* forms, but we must not use real ones. `FormFiller` (in the test project) uses **PDFsharp** to set values the way a PDF reader does:

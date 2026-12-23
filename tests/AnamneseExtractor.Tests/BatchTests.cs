@@ -33,7 +33,9 @@ public class BatchTests
         var items = files.Select(processor.Analyze).ToList();
         var groups = processor.Group(items);
 
+#pragma warning disable CS8631 // xUnit's span overload wants IEquatable<string?>; the comparison itself is unaffected.
         Assert.Equal(["G 20", "G 24"], groups.Select(g => g.FormId).ToArray());
+#pragma warning restore CS8631
         Assert.Equal("20261218 - Ergebnisse Anamnesebogen G 20", groups[0].DefaultName);
 
         var result = processor.Run(groups, new Dictionary<string, string>(), output, []);

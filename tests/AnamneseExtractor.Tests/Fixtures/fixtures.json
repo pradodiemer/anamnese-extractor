@@ -1,0 +1,487 @@
+// Synthetic anamnesis fixtures for FixtureTests.cs. ALL PEOPLE AND DATA ARE INVENTED.
+//
+// Each case starts from a blank form in samples/blank ("blank": G20, G24, G25, G35, G37, Freien), saves it under
+// "fileName", fills "inputs" and checks "expected":
+//   inputs:   { "field": <name as FormFiller sees it>, "text": "...", "repeat": n }   text field ("repeat" optional)
+//             { "field": ..., "check": true }                                         checkbox
+//             { "field": ..., "radio": <index of the button in the group's Kids> }   radio button
+//   expected: formId / method        result of FormIdentifier (method: Filename | FieldSignature | Unknown)
+//             patientName            FileNaming.PatientName
+//             examDate               FileNaming.ExamDate as yyyy-MM-dd, or null = not readable → "today" is used
+//             imageBaseName          (optional) PNG base name as BatchProcessor builds it; "today" is 2026-12-22 in the tests
+//             values                 label → extracted value. A value may be { "text": ..., "repeat": n, "trimEnd": true }.
+//
+// Expectations follow the documented behaviour (README, documentation/, tests/ManualTestFiles/README.md):
+// text values are trimmed and keep their line breaks (\r\n and \r become \n), checkboxes give "X", radio groups give
+// the label printed beside the chosen button, dates are d.M.yy(yy) (also / and -), yyyy-M-d or ddMMyyyy, anything else
+// falls back to today.
+[
+  {
+    "id": "g20-messy-whitespace",
+    "description": "Leading/trailing blanks and tabs, multiple inner spaces, mixed line breaks, number-like values",
+    "blank": "G20",
+    "fileName": "Anamnesebogen G 20 - Schmidt.pdf",
+    "inputs": [
+      { "field": "Name", "text": "   Schmidt  " },
+      { "field": "Vorname", "text": "\tKlaus-Dieter \t" },
+      { "field": "Untersuchungsdatum", "text": "  03.04.2024 " },
+      { "field": "Typ / Fabrikat", "text": "  Kapsel   3M   X5\t(alt)  " },
+      { "field": "Bermerkungen Erläuternungen", "text": "  Zeile 1\r\nZeile 2\n\nZeile 4\rZeile 5  \r\n" },
+      { "field": "Spitzenschalldruckpegel", "text": "137,5" },
+      { "field": "Stunden", "text": "08" },
+      { "field": "RR", "text": "120/80" },
+      { "field": "Erstuntersuchung", "radio": 1 },
+      { "field": "Hörsturz", "radio": 0 },
+      { "field": "Optionsfeld 18", "radio": 2 },
+      { "field": "Aufenthalt_Lärmbereich_überwiegend", "radio": 2 },
+      { "field": "Knall", "check": true }
+    ],
+    "expected": {
+      "formId": "G 20",
+      "method": "Filename",
+      "patientName": "Schmidt, Klaus-Dieter",
+      "examDate": "2024-04-03",
+      "values": {
+        "Name": "Schmidt",
+        "Vorname": "Klaus-Dieter",
+        "Untersuchungsdatum": "03.04.2024",
+        "Typ / Fabrikat": "Kapsel   3M   X5\t(alt)",
+        "Bermerkungen Erläuternungen": "Zeile 1\nZeile 2\n\nZeile 4\nZeile 5",
+        "Spitzenschalldruckpegel": "137,5",
+        "Stunden": "08",
+        "RR": "120/80",
+        "Erstuntersuchung": "Nachuntersuchung",
+        "Hörsturz": "Ja",
+        "Optionsfeld 18": "> 100 dB ( A )",
+        "Aufenthalt_Lärmbereich_überwiegend": "in wechselnden Bereichen",
+        "Knall": "X",
+        "Explosion": "",
+        "Ohrgeräusche Tinnitus": "",
+        "Minuten": ""
+      }
+    }
+  },
+  {
+    "id": "g20-lowercase-filename-turkish",
+    "description": "File named 'g20.pdf'; Turkish letters incl. dotted/dotless i; short date 3.4.24",
+    "blank": "G20",
+    "fileName": "g20.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Öztürk" },
+      { "field": "Vorname", "text": "Ayşe Gül" },
+      { "field": "Untersuchungsdatum", "text": "3.4.24" },
+      { "field": "Tätigkeit", "text": "Gabelstaplerfahrerin – Lager İzmir/Iğdır" },
+      { "field": "Arbeitgeber", "text": "Çelik Lojistik GmbH & Co. KG" },
+      { "field": "Erlernter_Beruf", "text": "Fachkraft für Lagerlogistik (IHK)" },
+      { "field": "Ohrgeräusche Tinnitus", "radio": 0 },
+      { "field": "Ganzkörpervibrationen", "radio": 2 },
+      { "field": "Mittel bis hochfrequent", "radio": 1 }
+    ],
+    "expected": {
+      "formId": "G 20",
+      "method": "Filename",
+      "patientName": "Öztürk, Ayşe Gül",
+      "examDate": "2024-04-03",
+      "values": {
+        "Tätigkeit": "Gabelstaplerfahrerin – Lager İzmir/Iğdır",
+        "Arbeitgeber": "Çelik Lojistik GmbH & Co. KG",
+        "Erlernter_Beruf": "Fachkraft für Lagerlogistik (IHK)",
+        "Ohrgeräusche Tinnitus": "Ja",
+        "Ganzkörpervibrationen": "Hand- Arm-Vibrationen",
+        "Mittel bis hochfrequent": "Deutlich tieffrequent"
+      }
+    }
+  },
+  {
+    "id": "g20-plus-umlaut-filename-formula-values",
+    "description": "File 'G20+_Müller.pdf'; ISO date; values that look like formulas, numbers, phone numbers and dates",
+    "blank": "G20",
+    "fileName": "G20+_Müller.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Müller-Lüdenscheidt" },
+      { "field": "Vorname", "text": "Jürgen" },
+      { "field": "Untersuchungsdatum", "text": "2024-04-03" },
+      { "field": "Geburtsdatum", "text": "01.02.1971" },
+      { "field": "Typ / Fabrikat", "text": "=SUM(A1)" },
+      { "field": "Arbeitgeber", "text": "+49 30 1234567" },
+      { "field": "Puls", "text": "0049 171 2345678" },
+      { "field": "Stunden", "text": "1.5" },
+      { "field": "Minuten", "text": "-15" },
+      { "field": "Jahre", "text": "1E3" },
+      { "field": "SPO2", "text": "98 %" },
+      { "field": "Tätigkeit", "text": "@Lager; =HYPERLINK(\"http://example.invalid\")" }
+    ],
+    "expected": {
+      "formId": "G 20",
+      "method": "Filename",
+      "patientName": "Müller-Lüdenscheidt, Jürgen",
+      "examDate": "2024-04-03",
+      "values": {
+        "Geburtsdatum": "01.02.1971",
+        "Typ / Fabrikat": "=SUM(A1)",
+        "Arbeitgeber": "+49 30 1234567",
+        "Puls": "0049 171 2345678",
+        "Stunden": "1.5",
+        "Minuten": "-15",
+        "Jahre": "1E3",
+        "SPO2": "98 %",
+        "Tätigkeit": "@Lager; =HYPERLINK(\"http://example.invalid\")"
+      }
+    }
+  },
+  {
+    "id": "g20-filename-g2-is-not-g20",
+    "description": "'G 2.pdf' must not be read as G 20. Documented rule: a G number in the file name wins (even an unknown one, see ExtractionTests.Unknown_g_number_in_filename_is_still_used), so the result is 'G 2'.",
+    "blank": "G20",
+    "fileName": "G 2.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Kaya" },
+      { "field": "Vorname", "text": "Emre" },
+      { "field": "Untersuchungsdatum", "text": "03.04.2024" }
+    ],
+    "expected": {
+      "formId": "G 2",
+      "method": "Filename",
+      "patientName": "Kaya, Emre",
+      "examDate": "2024-04-03",
+      "values": { "Name": "Kaya" }
+    }
+  },
+  {
+    "id": "g20-renamed-town-freienwalde",
+    "description": "Renamed G 20 whose file name contains the town 'Bad Freienwalde'. 'Freien' inside another word must not make it 'Arbeiten im Freien'; the fields identify it as G 20. Compact date 03042024.",
+    "blank": "G20",
+    "fileName": "Meier Bad Freienwalde.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Meier" },
+      { "field": "Vorname", "text": "Ludwig" },
+      { "field": "Untersuchungsdatum", "text": "03042024" },
+      { "field": "Hörsturz", "radio": 1 }
+    ],
+    "expected": {
+      "formId": "G 20",
+      "method": "FieldSignature",
+      "patientName": "Meier, Ludwig",
+      "examDate": "2024-04-03",
+      "values": { "Untersuchungsdatum": "03042024", "Hörsturz": "Nein" }
+    }
+  },
+  {
+    "id": "g24-cyrillic",
+    "description": "Cyrillic names and mixed-language free text; form with drawings",
+    "blank": "G24",
+    "fileName": "Anamnesebogen G 24 - Ivanova.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Иванова" },
+      { "field": "Vorname", "text": "Наталья" },
+      { "field": "Datum der Untersuchung", "text": "03.04.2024" },
+      { "field": "Beschwerden / Anamnese:", "text": "Сухая кожа на руках.\r\nTrockene Haut an beiden Händen seit 03/2024." },
+      { "field": "Trockene Haut_ja", "radio": 0 },
+      { "field": "Symmetrische Beugeekzeme_Nein", "radio": 0 },
+      { "field": "Asthma bronchiale_Nein", "radio": 1 },
+      { "field": "Erstuntersuchung", "radio": 0 },
+      { "field": "Neurodermitis", "check": true },
+      { "field": "Handekzeme", "check": true }
+    ],
+    "expected": {
+      "formId": "G 24",
+      "method": "Filename",
+      "patientName": "Иванова, Наталья",
+      "examDate": "2024-04-03",
+      "imageBaseName": "20240403 - Ergebnisse Anamnesebogen G 24 - Иванова, Наталья",
+      "values": {
+        "Name": "Иванова",
+        "Beschwerden / Anamnese:": "Сухая кожа на руках.\nTrockene Haut an beiden Händen seit 03/2024.",
+        "Trockene Haut_ja": "Ja",
+        "Symmetrische Beugeekzeme_Nein": "Nein",
+        "Asthma bronchiale_Nein": "Ja",
+        "Erstuntersuchung": "Erstuntersuchung",
+        "Neurodermitis": "X",
+        "Handekzeme": "X",
+        "Akne": ""
+      }
+    }
+  },
+  {
+    "id": "g24-renamed-polish-illegal-filename-chars",
+    "description": "Renamed G 24 (no G number in the file name); Polish letters and every character Windows forbids in file names; impossible date 31.02.2024 → today",
+    "blank": "G24",
+    "fileName": "Scan 0042.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Wiśniewska/Kowalski: Ż\\Ł" },
+      { "field": "Vorname", "text": "Łucja \"Łuki\" <Ę>|*?" },
+      { "field": "Datum der Untersuchung", "text": "31.02.2024" },
+      { "field": "Hautschutzplan vorhanden", "check": true },
+      { "field": "berufsbedingte Hauterkrankung_ja", "radio": 1 }
+    ],
+    "expected": {
+      "formId": "G 24",
+      "method": "FieldSignature",
+      "patientName": "Wiśniewska/Kowalski: Ż\\Ł, Łucja \"Łuki\" <Ę>|*?",
+      "examDate": null,
+      "imageBaseName": "20261222 - Ergebnisse Anamnesebogen G 24 - Wiśniewska_Kowalski_ Ż_Ł, Łucja _Łuki_ _Ę____",
+      "values": {
+        "Name": "Wiśniewska/Kowalski: Ż\\Ł",
+        "Vorname": "Łucja \"Łuki\" <Ę>|*?",
+        "Datum der Untersuchung": "31.02.2024",
+        "Hautschutzplan vorhanden": "X",
+        "berufsbedingte Hauterkrankung_ja": "Nein"
+      }
+    }
+  },
+  {
+    "id": "g24-tab-and-newline-in-name-leap-day",
+    "description": "Tab and line break inside the name (copy & paste); 29.02.2024 is a valid leap day. Whitespace inside a file name must become a single space, not '_' (Sanitize collapses whitespace).",
+    "blank": "G24",
+    "fileName": "Anamnesebogen G 24 - Tab.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Müller\tLüdenscheidt" },
+      { "field": "Vorname", "text": "Hans\r\nPeter" },
+      { "field": "Datum der Untersuchung", "text": "29.02.2024" }
+    ],
+    "expected": {
+      "formId": "G 24",
+      "method": "Filename",
+      "patientName": "Müller\tLüdenscheidt, Hans\nPeter",
+      "examDate": "2024-02-29",
+      "imageBaseName": "20240229 - Ergebnisse Anamnesebogen G 24 - Müller Lüdenscheidt, Hans Peter",
+      "values": { "Name": "Müller\tLüdenscheidt", "Vorname": "Hans\nPeter" }
+    }
+  },
+  {
+    "id": "g25-only-first-name-vietnamese-spelled-out-date",
+    "description": "No surname, only a Vietnamese first name with diacritics; '3. April 2024' is not a documented format → today",
+    "blank": "G25",
+    "fileName": "Anamnesebogen G 25.pdf",
+    "inputs": [
+      { "field": "Vorname", "text": "  Đặng Thị Hương  " },
+      { "field": "Datum der Untersuchung", "text": "3. April 2024" },
+      { "field": "Medikamente", "text": "Metformin 1.000 mg\n=1-0-1" },
+      { "field": "ja", "radio": 0 },
+      { "field": "ja_2", "radio": 1 },
+      { "field": "Nein_2", "radio": 1 },
+      { "field": "Bier", "check": true },
+      { "field": "Perimetrie", "check": true }
+    ],
+    "expected": {
+      "formId": "G 25",
+      "method": "Filename",
+      "patientName": "Đặng Thị Hương",
+      "examDate": null,
+      "values": {
+        "Name": "",
+        "Vorname": "Đặng Thị Hương",
+        "Datum der Untersuchung": "3. April 2024",
+        "Medikamente": "Metformin 1.000 mg\n=1-0-1",
+        "ja": "Ja",
+        "ja_2": "Nein",
+        "Nein_2": "Ja",
+        "Bier": "X",
+        "Perimetrie": "X",
+        "Wein": ""
+      }
+    }
+  },
+  {
+    "id": "g25-renamed-only-checkboxes",
+    "description": "Renamed G 25 with no name and no date, only check boxes ticked → identified by its fields, named after the file",
+    "blank": "G25",
+    "fileName": "Fahrer_Unbekannt.pdf",
+    "inputs": [
+      { "field": "Stehversuch nach Romberg", "check": true },
+      { "field": "Dämmerungssehen", "check": true },
+      { "field": "Hörtest Flüstersprache 5 m", "check": true },
+      { "field": "Marihuana Haschisch", "check": true }
+    ],
+    "expected": {
+      "formId": "G 25",
+      "method": "FieldSignature",
+      "patientName": "Fahrer_Unbekannt",
+      "examDate": null,
+      "values": {
+        "Name": "",
+        "Vorname": "",
+        "Stehversuch nach Romberg": "X",
+        "Dämmerungssehen": "X",
+        "Hörtest Flüstersprache 5 m": "X",
+        "Marihuana Haschisch": "X",
+        "Alkohol nie": "",
+        "Perimetrie": "",
+        "ja": ""
+      }
+    }
+  },
+  {
+    "id": "g35-arabic-emoji-slash-iso-date",
+    "description": "Arabic names, emoji (incl. flag and ZWJ-free sequences) in free text; '2024/04/03' is undocumented and must not be misread as 24.04.2003 → today",
+    "blank": "G35",
+    "fileName": "Anamnesebogen G35 - Al-Hassan.pdf",
+    "inputs": [
+      { "field": "Name", "text": "الحسن" },
+      { "field": "Vorname", "text": "محمد" },
+      { "field": "Datum der Untersuchung", "text": "2024/04/03" },
+      { "field": "Beschwerden / Anamnese", "text": "Einsatz in Dubai 🇦🇪 ab 01.05.2024 ✈️ – keine Beschwerden 👍🏽" },
+      { "field": "Ja", "radio": 0 },
+      { "field": "Tine-Test", "check": true },
+      { "field": "Hepatitis A", "check": true },
+      { "field": "Bel. EKG", "check": true },
+      { "field": "Zigaretten Anzahl", "text": "0" }
+    ],
+    "expected": {
+      "formId": "G 35",
+      "method": "Filename",
+      "patientName": "الحسن, محمد",
+      "examDate": null,
+      "values": {
+        "Name": "الحسن",
+        "Vorname": "محمد",
+        "Beschwerden / Anamnese": "Einsatz in Dubai 🇦🇪 ab 01.05.2024 ✈️ – keine Beschwerden 👍🏽",
+        "Ja": "Ja",
+        "Tine-Test": "X",
+        "Hepatitis A": "X",
+        "Bel. EKG": "X",
+        "Zigaretten Anzahl": "0",
+        "Tuberkulose": ""
+      }
+    }
+  },
+  {
+    "id": "g35-totally-empty",
+    "description": "Blank G 35 saved under a neutral name, nothing filled in",
+    "blank": "G35",
+    "fileName": "Leer.pdf",
+    "inputs": [],
+    "expected": {
+      "formId": "G 35",
+      "method": "FieldSignature",
+      "patientName": "Leer",
+      "examDate": null,
+      "values": {
+        "Name": "",
+        "Vorname": "",
+        "Datum der Untersuchung": "",
+        "Ja": "",
+        "Erstuntersuchung": "",
+        "Tine-Test": "",
+        "Zigaretten Anzahl": ""
+      }
+    }
+  },
+  {
+    "id": "g37-long-text-emoji-at-name-length-limit",
+    "description": "Very long free text; the Vorname field misused for a note, so the PNG name hits the 150-character limit exactly inside an emoji. The cut must not leave half a surrogate pair.",
+    "blank": "G37",
+    "fileName": "Anamnesebogen G 37 - Lang.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Müller-Lüdenscheidt" },
+      { "field": "Vorname", "text": "Hans-Peter (bitte nur vormittags anrufen, Tel. 0171 2345678, wegen Urlaub verlegt!!) 😀 danke" },
+      { "field": "Datum der Untersuchung", "text": "2024-04-03" },
+      { "field": "Bemerkungen Erläuterungen:", "text": "Beschwerden bei längerer Bildschirmarbeit, v. a. nachmittags.\r\n", "repeat": 70 },
+      { "field": "Textfeld 1", "text": "Ibuprofen 400 mg\tbei Bedarf" },
+      { "field": "Doppelbilder", "check": true },
+      { "field": "Unschärfe_2", "check": true }
+    ],
+    "expected": {
+      "formId": "G 37",
+      "method": "Filename",
+      "patientName": "Müller-Lüdenscheidt, Hans-Peter (bitte nur vormittags anrufen, Tel. 0171 2345678, wegen Urlaub verlegt!!) 😀 danke",
+      "examDate": "2024-04-03",
+      "values": {
+        "Bemerkungen Erläuterungen:": { "text": "Beschwerden bei längerer Bildschirmarbeit, v. a. nachmittags.\n", "repeat": 70, "trimEnd": true },
+        "Textfeld 1": "Ibuprofen 400 mg\tbei Bedarf",
+        "Doppelbilder": "X",
+        "Unschärfe_2": "X",
+        "Druckgefühl": ""
+      }
+    }
+  },
+  {
+    "id": "g37-turkish-capital-dotted-i-filename",
+    "description": "File 'Bogen_G37_İLHAN.pdf' (G number after an underscore, Turkish capital İ); date-looking value in a non-date field stays text",
+    "blank": "G37",
+    "fileName": "Bogen_G37_İLHAN.pdf",
+    "inputs": [
+      { "field": "Name", "text": "İLHAN" },
+      { "field": "Vorname", "text": "Işıl" },
+      { "field": "Datum der Untersuchung", "text": "01.02.2024" },
+      { "field": "Textfeld 1", "text": "01.02.2024" },
+      { "field": "RR", "text": "0120/080" },
+      { "field": "Erstuntersuchung", "radio": 1 },
+      { "field": "Muskelverspannungen", "check": true }
+    ],
+    "expected": {
+      "formId": "G 37",
+      "method": "Filename",
+      "patientName": "İLHAN, Işıl",
+      "examDate": "2024-02-01",
+      "values": {
+        "Name": "İLHAN",
+        "Vorname": "Işıl",
+        "Textfeld 1": "01.02.2024",
+        "RR": "0120/080",
+        "Erstuntersuchung": "Nachuntersuchung",
+        "Muskelverspannungen": "X"
+      }
+    }
+  },
+  {
+    "id": "freien-polish-date-from-datum-field",
+    "description": "Arbeiten im Freien: the exam date comes from 'Datum', not from 'Beschäftigungsbeginn'; Polish names; drawings form",
+    "blank": "Freien",
+    "fileName": "Anamnese Arbeiten im Freien - Wojcik.pdf",
+    "inputs": [
+      { "field": "Name", "text": "Wójcik" },
+      { "field": "Vorname", "text": "Grzegorz" },
+      { "field": "Beschäftigungsbeginn", "text": "01.04.2010" },
+      { "field": "Datum", "text": "03.04.2024" },
+      { "field": "Betrieb", "text": "Garten- & Landschaftsbau Żak" },
+      { "field": "Ausgeübte Tätigkeiten früher (Uv-Exposition)", "text": "Dachdecker (2000–2010)\nMaurer" },
+      { "field": "Tägliche Stunden", "text": "6,5" },
+      { "field": "VorerkrankungenWenn ja, welche:", "radio": 0 },
+      { "field": "Handekzem", "radio": 0 },
+      { "field": "Hauterkrankungen i.d. Familie?", "radio": 1 }
+    ],
+    "expected": {
+      "formId": "Arbeiten im Freien",
+      "method": "Filename",
+      "patientName": "Wójcik, Grzegorz",
+      "examDate": "2024-04-03",
+      "imageBaseName": "20240403 - Ergebnisse Anamnesebogen Arbeiten im Freien - Wójcik, Grzegorz",
+      "values": {
+        "Beschäftigungsbeginn": "01.04.2010",
+        "Betrieb": "Garten- & Landschaftsbau Żak",
+        "Ausgeübte Tätigkeiten früher (Uv-Exposition)": "Dachdecker (2000–2010)\nMaurer",
+        "Tägliche Stunden": "6,5",
+        "VorerkrankungenWenn ja, welche:": "Nein",
+        "Handekzem": "Ja",
+        "Hauterkrankungen i.d. Familie?": "Nein",
+        "Lokalbehandlung": ""
+      }
+    }
+  },
+  {
+    "id": "freien-renamed-blank-name-no-date",
+    "description": "Renamed 'Arbeiten im Freien' form; name only blanks, no date → named after the file, date falls back to today",
+    "blank": "Freien",
+    "fileName": "Mueller_Hans_2.pdf",
+    "inputs": [
+      { "field": "Name", "text": "   " },
+      { "field": "Vorname", "text": "" },
+      { "field": "Betrieb", "text": "Straßenbau Nord" },
+      { "field": "Allergisches Asthma", "radio": 1 }
+    ],
+    "expected": {
+      "formId": "Arbeiten im Freien",
+      "method": "FieldSignature",
+      "patientName": "Mueller_Hans_2",
+      "examDate": null,
+      "imageBaseName": "20261222 - Ergebnisse Anamnesebogen Arbeiten im Freien - Mueller_Hans_2",
+      "values": {
+        "Name": "",
+        "Datum": "",
+        "Betrieb": "Straßenbau Nord",
+        "Allergisches Asthma": "Nein"
+      }
+    }
+  }
+]
